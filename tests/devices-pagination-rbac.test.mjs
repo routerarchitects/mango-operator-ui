@@ -1139,15 +1139,15 @@ test('Device Type and Device Group options integrate with FMS firmwares?deviceSe
   );
   const mainTabContent = fs.readFileSync(mainTabPath, 'utf-8');
   assert.ok(
-    mainTabContent.includes('useGetDeviceTypeInfo'),
-    'MainConfigSubTab must consume useGetDeviceTypeInfo'
+    mainTabContent.includes('useMergedDeviceTypeCatalog'),
+    'MainConfigSubTab must consume useMergedDeviceTypeCatalog'
   );
   assert.ok(
-    mainTabContent.includes('fmsDeviceTypeInfo?.deviceClasses'),
+    mainTabContent.includes('mergedCatalog.deviceClasses'),
     'MainConfigSubTab must map deviceClasses from FMS'
   );
   assert.ok(
-    mainTabContent.includes('fmsDeviceTypeInfo?.deviceTypesByClass'),
+    mainTabContent.includes('mergedCatalog.deviceTypesByClass'),
     'MainConfigSubTab must map deviceTypesByClass from FMS'
   );
 });
@@ -1643,7 +1643,7 @@ test('Device group persistence aligns with OWPROV platform contract and eliminat
     'Main configuration must not retain a hardcoded hardware SKU catalog'
   );
   assert.ok(
-    mainTabContent.includes('fmsDeviceTypeInfo?.deviceTypesByClass?.[newGroup] || []'),
+    mainTabContent.includes('mergedCatalog.deviceTypesByClass[newGroup] || []'),
     'Changing device group must only select hardware types returned by FMS'
   );
   assert.ok(

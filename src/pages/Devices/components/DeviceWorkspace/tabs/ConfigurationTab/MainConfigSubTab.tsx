@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Badge,
   Box,
   Button,
   Flex,
@@ -11,12 +10,11 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { themeColors } from '@/theme';
 import {
   useUpdateDeviceTag,
-  useGetDeviceTypeInfo,
-  useGetMissingDeviceTypeInfo,
-  mergeDeviceTypeCatalogs,
+  useMergedDeviceTypeCatalog,
 } from '@/api/devices';
 import { useGetEntities, useGetVenues } from '@/api/users';
 import { toaster } from '@/components/ui/toaster';
@@ -40,17 +38,12 @@ export const getDeviceGroupFromType = (
 
 export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) => {
   const {
-    data: fmsDeviceTypeInfo,
+    mergedCatalog,
     isLoading: isDeviceCatalogLoading,
     isError: isDeviceCatalogError,
     error: deviceCatalogError,
     refetch: refetchDeviceCatalog,
-  } = useGetDeviceTypeInfo();
-  const { data: missingDeviceTypeInfo } = useGetMissingDeviceTypeInfo();
-  const mergedCatalog = useMemo(
-    () => mergeDeviceTypeCatalogs(fmsDeviceTypeInfo, missingDeviceTypeInfo),
-    [fmsDeviceTypeInfo, missingDeviceTypeInfo]
-  );
+  } = useMergedDeviceTypeCatalog();
   const { data: entities = [] } = useGetEntities();
   const { data: venues = [] } = useGetVenues();
 
@@ -164,34 +157,25 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
     if (mergedCatalog.deviceClasses.length > 0) {
       return mergedCatalog.deviceClasses;
     }
-    if (fmsDeviceTypeInfo?.deviceClasses && fmsDeviceTypeInfo.deviceClasses.length > 0) {
-      return fmsDeviceTypeInfo.deviceClasses;
-    }
-    const catalogClasses = Object.keys(fmsDeviceTypeInfo?.deviceTypesByClass || {});
+    const catalogClasses = Object.keys(mergedCatalog.deviceTypesByClass);
     if (catalogClasses.length > 0) return catalogClasses;
     return deviceGroup ? [deviceGroup] : [];
-  }, [mergedCatalog.deviceClasses, fmsDeviceTypeInfo, deviceGroup]);
+  }, [mergedCatalog.deviceClasses, mergedCatalog.deviceTypesByClass, deviceGroup]);
 
   const availableDeviceTypes = useMemo(() => {
     const mergedTypes = mergedCatalog.deviceTypesByClass[deviceGroup];
     if (mergedTypes && mergedTypes.length > 0) {
       return mergedTypes;
     }
-    if (fmsDeviceTypeInfo?.deviceTypesByClass && fmsDeviceTypeInfo.deviceTypesByClass[deviceGroup]) {
-      return fmsDeviceTypeInfo.deviceTypesByClass[deviceGroup];
-    }
     const existingGroup = resolveInitialGroup(device);
     const existingType = resolveInitialType(device);
     return deviceGroup === existingGroup && existingType ? [existingType] : [];
-  }, [mergedCatalog.deviceTypesByClass, fmsDeviceTypeInfo, deviceGroup, device]);
+  }, [mergedCatalog.deviceTypesByClass, deviceGroup, device]);
 
   // Handle group change
   const handleGroupChange = (newGroup: string) => {
     setDeviceGroup(newGroup);
-    const availableGroupTypes = fmsDeviceTypeInfo?.deviceTypesByClass?.[newGroup] || [];
-    const validTypes = Array.from(
-      new Set([...availableGroupTypes, ...(missingDeviceTypeInfo?.deviceTypesByClass?.[newGroup] || [])])
-    );
+    const validTypes = mergedCatalog.deviceTypesByClass[newGroup] || [];
     if (!validTypes.includes(deviceType)) {
       setDeviceType(validTypes[0] || '');
     }
@@ -424,23 +408,7 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
               ))}
             </select>
             {deviceType && mergedCatalog.missingDeviceTypes.has(deviceType) && (
-              <Badge
-                bg="#fef3c7"
-                color="#92400e"
-                border="1px solid #fde68a"
-                borderRadius="full"
-                fontSize="11px"
-                fontWeight="600"
-                px={2}
-                py={0.5}
-                mt={1.5}
-                display="inline-flex"
-                alignItems="center"
-                gap={1}
-              >
-                <Icon name="alertTriangle" size={12} color="#b45309" />
-                No firmware uploaded
-              </Badge>
+              <MissingFirmwareBadge size="md" mt={1.5} />
             )}
           </Box>
 

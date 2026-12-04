@@ -1475,6 +1475,35 @@ export const mergeDeviceTypeCatalogs = (
   };
 };
 
+/**
+ * Fetches both FMS firmware catalog queries (`deviceSet=true` and `missingDeviceSet=true`)
+ * and returns the memoized merged catalog alongside the primary catalog query status.
+ */
+export const useMergedDeviceTypeCatalog = () => {
+  const {
+    data: fmsDeviceTypeInfo,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useGetDeviceTypeInfo();
+  const { data: missingDeviceTypeInfo } = useGetMissingDeviceTypeInfo();
+
+  const mergedCatalog = useMemo(
+    () => mergeDeviceTypeCatalogs(fmsDeviceTypeInfo, missingDeviceTypeInfo),
+    [fmsDeviceTypeInfo, missingDeviceTypeInfo]
+  );
+
+  return {
+    mergedCatalog,
+    ...mergedCatalog,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  };
+};
+
 export const invalidateFirmwareCatalogQueries = (client: {
   invalidateQueries: (filters: { queryKey: readonly unknown[] }) => unknown;
 }): void => {

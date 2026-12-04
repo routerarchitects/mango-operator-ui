@@ -1,6 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
-  Badge,
   Box,
   Button,
   Flex,
@@ -10,13 +9,10 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { themeColors } from '@/theme';
-import {
-  useGetDeviceTypeInfo,
-  useGetMissingDeviceTypeInfo,
-  mergeDeviceTypeCatalogs,
-} from '@/api/devices';
+import { useMergedDeviceTypeCatalog } from '@/api/devices';
 import type { DeviceConfiguration, PlatformType } from '../types/configuration';
 import {
   ConfigurationSectionsCard,
@@ -70,12 +66,7 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  const { data: fmsDeviceTypeInfo } = useGetDeviceTypeInfo();
-  const { data: missingDeviceTypeInfo } = useGetMissingDeviceTypeInfo();
-  const missingDeviceTypes = useMemo(
-    () => mergeDeviceTypeCatalogs(fmsDeviceTypeInfo, missingDeviceTypeInfo).missingDeviceTypes,
-    [fmsDeviceTypeInfo, missingDeviceTypeInfo]
-  );
+  const { missingDeviceTypes } = useMergedDeviceTypeCatalog();
   const [apiError, setApiError] = useState<string | null>(null);
   const [apiSuccess, setApiSuccess] = useState<string | null>(null);
 
@@ -498,25 +489,7 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
                     fontFamily="monospace"
                   >
                     <Text>{dt}</Text>
-                    {missingDeviceTypes.has(dt) && (
-                      <Badge
-                        bg="#fef3c7"
-                        color="#92400e"
-                        border="1px solid #fde68a"
-                        borderRadius="full"
-                        fontSize="10px"
-                        fontWeight="600"
-                        px={1.5}
-                        py={0}
-                        display="inline-flex"
-                        alignItems="center"
-                        gap={1}
-                        fontFamily="sans-serif"
-                      >
-                        <Icon name="alertTriangle" size={10} color="#b45309" />
-                        No firmware uploaded
-                      </Badge>
-                    )}
+                    {missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="sm" />}
                     {!isDisabled && (
                       <Box
                         as="button"

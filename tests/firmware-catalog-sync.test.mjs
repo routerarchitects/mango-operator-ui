@@ -27,6 +27,7 @@ const loadFirmwareCatalogModule = ({ axiosFms, queryClient, useQueryImpl, useMut
     'useQueryClient',
     'useQuery',
     'useMutation',
+    'useMemo',
     compiled
   );
   fn(
@@ -34,9 +35,34 @@ const loadFirmwareCatalogModule = ({ axiosFms, queryClient, useQueryImpl, useMut
     axiosFms,
     () => queryClient,
     useQueryImpl ?? ((opts) => opts),
-    useMutationImpl ?? ((opts) => opts)
+    useMutationImpl ?? ((opts) => opts),
+    (factory) => factory()
   );
   return exports;
+};
+
+const loadMissingFirmwareBadge = () => {
+  const source = fs.readFileSync(
+    new URL('../src/components/ui/MissingFirmwareBadge.tsx', import.meta.url),
+    'utf8'
+  );
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2023,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const jsx = (type, props) => (typeof type === 'function' ? type(props) : { type, props });
+  const exports = {};
+  const require = (name) => {
+    if (name === 'react') return { default: { createElement: jsx } };
+    if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
+    return new Proxy({}, { get: (_, key) => String(key) });
+  };
+  new Function('require', 'exports', compiled)(require, exports);
+  return exports.MissingFirmwareBadge;
 };
 
 test('firmware catalog queries use bounded staleTime and query missingDeviceSet=true', async () => {
@@ -153,8 +179,9 @@ const renderMainConfigSubTab = ({
     stateValues[idx] = typeof val === 'function' ? val(stateValues[idx]) : val;
   };
 
-  const jsx = (type, props) => ({ type, props });
+  const jsx = (type, props) => (typeof type === 'function' ? type(props) : { type, props });
   const exports = {};
+  const MissingFirmwareBadge = loadMissingFirmwareBadge();
 
   const mergeDeviceTypeCatalogs = (available, missing) => {
     const deviceClasses = Array.from(
@@ -229,7 +256,18 @@ const renderMainConfigSubTab = ({
           isPending: false,
         }),
         mergeDeviceTypeCatalogs,
+        useMergedDeviceTypeCatalog: () => ({
+          mergedCatalog: mergeDeviceTypeCatalogs(deviceTypeInfo, missingDeviceTypeInfo),
+          ...mergeDeviceTypeCatalogs(deviceTypeInfo, missingDeviceTypeInfo),
+          isLoading: false,
+          isError: false,
+          error: null,
+          refetch: async () => {},
+        }),
       };
+    }
+    if (name === '@/components/ui/MissingFirmwareBadge') {
+      return { MissingFirmwareBadge };
     }
     if (name === '@/api/users') {
       return {
@@ -377,8 +415,9 @@ const renderConfigModal = (relativePath, initialConfig, missingDeviceTypeInfo) =
   const setState = (idx) => (val) => {
     stateValues[idx] = typeof val === 'function' ? val(stateValues[idx]) : val;
   };
-  const jsx = (type, props) => ({ type, props });
+  const jsx = (type, props) => (typeof type === 'function' ? type(props) : { type, props });
   const exports = {};
+  const MissingFirmwareBadge = loadMissingFirmwareBadge();
 
   const require = (name) => {
     if (name === 'react') {
@@ -405,7 +444,28 @@ const renderConfigModal = (relativePath, initialConfig, missingDeviceTypeInfo) =
           const missingSet = new Set((missing?.deviceTypes || []).filter((t) => !availableSet.has(t)));
           return { missingDeviceTypes: missingSet, deviceTypes: [...availableSet, ...missingSet], deviceClasses: ['ap'], deviceTypesByClass: {} };
         },
+        useMergedDeviceTypeCatalog: () => {
+          const availableSet = new Set(['ap_available']);
+          const missingSet = new Set((missingDeviceTypeInfo?.deviceTypes || []).filter((t) => !availableSet.has(t)));
+          const mergedCatalog = {
+            missingDeviceTypes: missingSet,
+            deviceTypes: [...availableSet, ...missingSet],
+            deviceClasses: ['ap'],
+            deviceTypesByClass: {},
+          };
+          return {
+            mergedCatalog,
+            ...mergedCatalog,
+            isLoading: false,
+            isError: false,
+            error: null,
+            refetch: async () => {},
+          };
+        },
       };
+    }
+    if (name === '@/components/ui/MissingFirmwareBadge') {
+      return { MissingFirmwareBadge };
     }
     if (name === '@/api') {
       return {
@@ -473,5 +533,46 @@ test('DefaultConfigModal and ModularConfigModal render No firmware uploaded badg
     missingInfo
   );
   assert.match(textOf(modularTree), /No firmware uploaded/);
+});
+
+test('useMergedDeviceTypeCatalog merges deviceSet and missingDeviceSet queries', () => {
+  const mod = loadFirmwareCatalogModule({
+    axiosFms: {},
+    queryClient: { invalidateQueries: () => {} },
+    useQueryImpl: ({ queryKey }) => {
+      if (queryKey[0] === 'get-device-type-info') {
+        return {
+          data: {
+            deviceClasses: ['ap'],
+            deviceTypes: ['ap_available'],
+            deviceTypesByClass: { ap: ['ap_available'] },
+          },
+          isLoading: false,
+          isError: false,
+          error: null,
+          refetch: async () => {},
+        };
+      }
+      if (queryKey[0] === 'get-missing-device-type-info') {
+        return {
+          data: {
+            deviceClasses: ['ap', 'switch'],
+            deviceTypes: ['ap_discovered', 'sw_discovered'],
+            deviceTypesByClass: { ap: ['ap_discovered'], switch: ['sw_discovered'] },
+          },
+        };
+      }
+      throw new Error(`Unexpected queryKey: ${queryKey}`);
+    },
+  });
+
+  const result = mod.useMergedDeviceTypeCatalog();
+  assert.deepEqual(result.deviceClasses, ['ap', 'switch']);
+  assert.deepEqual(result.deviceTypes, ['ap_available', 'ap_discovered', 'sw_discovered']);
+  assert.equal(result.missingDeviceTypes.has('ap_discovered'), true);
+  assert.equal(result.missingDeviceTypes.has('ap_available'), false);
+  assert.equal(result.mergedCatalog.missingDeviceTypes.has('sw_discovered'), true);
+  assert.equal(result.isLoading, false);
+  assert.equal(result.isError, false);
 });
 
