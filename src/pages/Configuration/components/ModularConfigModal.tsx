@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
+  Badge,
   Box,
   Button,
   Flex,
@@ -13,6 +14,11 @@ import {
 import { Icon } from '@/components/icons/Icon';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { themeColors } from '@/theme';
+import {
+  useGetDeviceTypeInfo,
+  useGetMissingDeviceTypeInfo,
+  mergeDeviceTypeCatalogs,
+} from '@/api/devices';
 import {
   useGetEntities,
   useGetVenues,
@@ -133,6 +139,12 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
   // Live Entities & Venues from OWPROV
   const { data: entities = [], isLoading: entitiesLoading } = useGetEntities();
   const { data: venues = [], isLoading: venuesLoading } = useGetVenues();
+  const { data: fmsDeviceTypeInfo } = useGetDeviceTypeInfo();
+  const { data: missingDeviceTypeInfo } = useGetMissingDeviceTypeInfo();
+  const missingDeviceTypes = useMemo(
+    () => mergeDeviceTypeCatalogs(fmsDeviceTypeInfo, missingDeviceTypeInfo).missingDeviceTypes,
+    [fmsDeviceTypeInfo, missingDeviceTypeInfo]
+  );
 
   const [selectedEntityOverride, setSelectedEntityOverride] = useState<string | null>(null);
   const [selectedVenueOverride, setSelectedVenueOverride] = useState<string | null>(null);
@@ -900,6 +912,25 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
                         fontFamily="monospace"
                       >
                         <Text>{dt}</Text>
+                        {missingDeviceTypes.has(dt) && (
+                          <Badge
+                            bg="#fef3c7"
+                            color="#92400e"
+                            border="1px solid #fde68a"
+                            borderRadius="full"
+                            fontSize="9px"
+                            fontWeight="600"
+                            px={1.5}
+                            py={0}
+                            display="inline-flex"
+                            alignItems="center"
+                            gap={1}
+                            fontFamily="sans-serif"
+                          >
+                            <Icon name="alertTriangle" size={9} color="#b45309" />
+                            No firmware uploaded
+                          </Badge>
+                        )}
                         {!isDisabled && (
                           <Box
                             as="button"
