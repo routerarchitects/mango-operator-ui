@@ -1628,6 +1628,8 @@ export const useStartTelemetry = () => {
   });
 };
 
+export const FIRMWARE_CATALOG_STALE_TIME_MS = 30_000;
+
 export interface DeviceTypeInfoResponse {
   deviceTypes?: string[];
   deviceClasses?: string[];
@@ -1643,7 +1645,145 @@ export const useGetDeviceTypeInfo = () => {
   return useQuery({
     queryKey: ['get-device-type-info'],
     queryFn: getDeviceTypeInfo,
-    staleTime: Infinity,
+    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
+  });
+};
+
+export const getMissingDeviceTypeInfo = async (): Promise<DeviceTypeInfoResponse | null> => {
+  const res = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?missingDeviceSet=true');
+  return res.data;
+};
+
+export const useGetMissingDeviceTypeInfo = () => {
+  return useQuery({
+    queryKey: ['get-missing-device-type-info'],
+    queryFn: getMissingDeviceTypeInfo,
+    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
+  });
+};
+
+export interface MergedDeviceTypeCatalog {
+  deviceClasses: string[];
+  deviceTypes: string[];
+  deviceTypesByClass: Record<string, string[]>;
+  missingDeviceTypes: Set<string>;
+}
+
+/**
+ * Merges FMS available-firmware catalog (`deviceSet=true`) and discovered-without-firmware
+ * catalog (`missingDeviceSet=true`) into a unified lookup while tracking which deviceTypes
+ * currently lack uploaded `AVAILABLE` firmware.
+ */
+export const mergeDeviceTypeCatalogs = (
+  deviceSetInfo?: DeviceTypeInfoResponse | null,
+  missingDeviceSetInfo?: DeviceTypeInfoResponse | null
+): MergedDeviceTypeCatalog => {
+  const deviceClasses = Array.from(
+    new Set([...(deviceSetInfo?.deviceClasses || []), ...(missingDeviceSetInfo?.deviceClasses || [])])
+  );
+
+  const deviceTypesByClass: Record<string, string[]> = {};
+  const allClasses = new Set([
+    ...Object.keys(deviceSetInfo?.deviceTypesByClass || {}),
+    ...Object.keys(missingDeviceSetInfo?.deviceTypesByClass || {}),
+  ]);
+  for (const cls of allClasses) {
+    deviceTypesByClass[cls] = Array.from(
+      new Set([
+        ...(deviceSetInfo?.deviceTypesByClass?.[cls] || []),
+        ...(missingDeviceSetInfo?.deviceTypesByClass?.[cls] || []),
+      ])
+    );
+  }
+
+  const availableTypes = new Set<string>(deviceSetInfo?.deviceTypes || []);
+  for (const types of Object.values(deviceSetInfo?.deviceTypesByClass || {})) {
+    for (const t of types || []) availableTypes.add(t);
+  }
+
+  const missingDeviceTypes = new Set<string>();
+  for (const t of missingDeviceSetInfo?.deviceTypes || []) {
+    if (!availableTypes.has(t)) missingDeviceTypes.add(t);
+  }
+  for (const types of Object.values(missingDeviceSetInfo?.deviceTypesByClass || {})) {
+    for (const t of types || []) {
+      if (!availableTypes.has(t)) missingDeviceTypes.add(t);
+    }
+  }
+
+  return {
+    deviceClasses,
+    deviceTypes: Array.from(new Set([...availableTypes, ...missingDeviceTypes])),
+    deviceTypesByClass,
+    missingDeviceTypes,
+  };
+};
+
+/**
+ * Fetches both FMS firmware catalog queries (`deviceSet=true` and `missingDeviceSet=true`)
+ * and returns the memoized merged catalog alongside the primary catalog query status.
+ */
+export const useMergedDeviceTypeCatalog = () => {
+  const {
+    data: fmsDeviceTypeInfo,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useGetDeviceTypeInfo();
+  const { data: missingDeviceTypeInfo } = useGetMissingDeviceTypeInfo();
+
+  const mergedCatalog = useMemo(
+    () => mergeDeviceTypeCatalogs(fmsDeviceTypeInfo, missingDeviceTypeInfo),
+    [fmsDeviceTypeInfo, missingDeviceTypeInfo]
+  );
+
+  return {
+    mergedCatalog,
+    ...mergedCatalog,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  };
+};
+
+export const invalidateFirmwareCatalogQueries = (client: {
+  invalidateQueries: (filters: { queryKey: readonly unknown[] }) => unknown;
+}): void => {
+  void client.invalidateQueries({ queryKey: ['get-device-type-info'] });
+  void client.invalidateQueries({ queryKey: ['get-missing-device-type-info'] });
+  void client.invalidateQueries({ queryKey: ['available-firmware'] });
+};
+
+export const uploadFirmware = async (payload: Record<string, unknown> | FormData): Promise<unknown> => {
+  const res = await axiosFms.post('firmware', payload);
+  return res.data;
+};
+
+export const useUploadFirmware = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: uploadFirmware,
+    onSuccess: () => {
+      invalidateFirmwareCatalogQueries(queryClient);
+    },
+  });
+};
+
+export const deleteFirmware = async (firmwareId: string): Promise<unknown> => {
+  const clean = firmwareId.trim();
+  const res = await axiosFms.delete(`firmware/${encodeURIComponent(clean)}`);
+  return res.data;
+};
+
+export const useDeleteFirmware = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: deleteFirmware,
+    onSuccess: () => {
+      invalidateFirmwareCatalogQueries(queryClient);
+    },
   });
 };
 

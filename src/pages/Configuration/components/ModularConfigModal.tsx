@@ -11,8 +11,10 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { themeColors } from '@/theme';
+import { useMergedDeviceTypeCatalog } from '@/api/devices';
 import {
   useGetEntities,
   useGetVenues,
@@ -133,6 +135,7 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
   // Live Entities & Venues from OWPROV
   const { data: entities = [], isLoading: entitiesLoading } = useGetEntities();
   const { data: venues = [], isLoading: venuesLoading } = useGetVenues();
+  const { missingDeviceTypes } = useMergedDeviceTypeCatalog();
 
   const [selectedEntityOverride, setSelectedEntityOverride] = useState<string | null>(null);
   const [selectedVenueOverride, setSelectedVenueOverride] = useState<string | null>(null);
@@ -900,6 +903,7 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
                         fontFamily="monospace"
                       >
                         <Text>{dt}</Text>
+                        {missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="xs" />}
                         {!isDisabled && (
                           <Box
                             as="button"

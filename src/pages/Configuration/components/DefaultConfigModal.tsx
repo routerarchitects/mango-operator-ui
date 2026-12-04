@@ -9,8 +9,10 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { themeColors } from '@/theme';
+import { useMergedDeviceTypeCatalog } from '@/api/devices';
 import type { DeviceConfiguration, PlatformType } from '../types/configuration';
 import {
   ConfigurationSectionsCard,
@@ -63,6 +65,8 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
 
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  const { missingDeviceTypes } = useMergedDeviceTypeCatalog();
   const [apiError, setApiError] = useState<string | null>(null);
   const [apiSuccess, setApiSuccess] = useState<string | null>(null);
 
@@ -485,6 +489,7 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
                     fontFamily="monospace"
                   >
                     <Text>{dt}</Text>
+                    {missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="sm" />}
                     {!isDisabled && (
                       <Box
                         as="button"
