@@ -10,6 +10,7 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
 import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { themeColors } from '@/theme';
 import {
@@ -37,13 +38,8 @@ export const getDeviceGroupFromType = (
 };
 
 export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) => {
-  const {
-    mergedCatalog,
-    isLoading: isDeviceCatalogLoading,
-    isError: isDeviceCatalogError,
-    error: deviceCatalogError,
-    refetch: refetchDeviceCatalog,
-  } = useMergedDeviceTypeCatalog();
+  const catalogQuery = useMergedDeviceTypeCatalog();
+  const { mergedCatalog } = catalogQuery;
   const { data: entities = [] } = useGetEntities();
   const { data: venues = [] } = useGetVenues();
 
@@ -102,10 +98,11 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
 
   const [name, setName] = useState(device.name || device.serialNumber);
   const [description, setDescription] = useState(device.description || '');
-  const [deviceGroup, setDeviceGroup] = useState(
-    resolveInitialGroup(device, mergedCatalog.deviceTypesByClass)
-  );
-  const [deviceType, setDeviceType] = useState(resolveInitialType(device));
+  const [deviceGroupOverride, setDeviceGroupOverride] = useState<string | null>(null);
+  const initialGroup = resolveInitialGroup(device, mergedCatalog?.deviceTypesByClass);
+  const initialType = resolveInitialType(device);
+  const deviceGroup = deviceGroupOverride ?? initialGroup;
+  const [deviceType, setDeviceType] = useState(initialType);
   const [parent, setParent] = useState(resolveInitialParent(device));
   const [rcOnly, setRcOnly] = useState<'inherit' | 'yes' | 'no'>(
     (device.provTag?.deviceRules?.rcOnly as 'inherit' | 'yes' | 'no') || 'inherit'
@@ -127,7 +124,7 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
     if (device) {
       setName(device.name || device.serialNumber);
       setDescription(device.description || '');
-      setDeviceGroup(resolveInitialGroup(device, mergedCatalog.deviceTypesByClass));
+      setDeviceGroupOverride(null);
       setDeviceType(resolveInitialType(device));
       setParent(resolveInitialParent(device));
       if (device.provTag) {
@@ -142,7 +139,7 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
         }
       }
     }
-  }, [device, mergedCatalog.deviceTypesByClass]);
+  }, [device]);
 
   const sortedEntities = useMemo(
     () => [...entities].sort((a, b) => a.name.localeCompare(b.name)),
@@ -153,29 +150,33 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
     [venues]
   );
 
-  const availableDeviceClasses = useMemo(() => {
-    if (mergedCatalog.deviceClasses.length > 0) {
-      return mergedCatalog.deviceClasses;
-    }
-    const catalogClasses = Object.keys(mergedCatalog.deviceTypesByClass);
-    if (catalogClasses.length > 0) return catalogClasses;
-    return deviceGroup ? [deviceGroup] : [];
-  }, [mergedCatalog.deviceClasses, mergedCatalog.deviceTypesByClass, deviceGroup]);
+  const availableDeviceClasses = [
+    ...new Set([
+      ...(deviceGroup ? [deviceGroup] : []),
+      ...(mergedCatalog?.deviceClasses ?? []),
+      ...Object.keys(mergedCatalog?.deviceTypesByClass ?? {}),
+    ]),
+  ];
 
-  const availableDeviceTypes = useMemo(() => {
-    const mergedTypes = mergedCatalog.deviceTypesByClass[deviceGroup];
-    if (mergedTypes && mergedTypes.length > 0) {
-      return mergedTypes;
-    }
-    const existingGroup = resolveInitialGroup(device);
-    const existingType = resolveInitialType(device);
-    return deviceGroup === existingGroup && existingType ? [existingType] : [];
-  }, [mergedCatalog.deviceTypesByClass, deviceGroup, device]);
+  const unclassifiedTypes = useMemo(() => {
+    if (!mergedCatalog) return [];
+    const classifiedTypes = new Set(Object.values(mergedCatalog.deviceTypesByClass).flat());
+    return mergedCatalog.deviceTypes.filter((type) => !classifiedTypes.has(type));
+  }, [mergedCatalog]);
 
-  // Handle group change
+  const getTypesForGroup = (group: string) => [
+    ...(mergedCatalog?.deviceTypesByClass[group] ?? []),
+    ...unclassifiedTypes,
+  ];
+
+  const availableDeviceTypes = deviceGroup ? getTypesForGroup(deviceGroup) : [];
+  if (deviceType && !availableDeviceTypes.includes(deviceType)) {
+    availableDeviceTypes.push(deviceType);
+  }
+
   const handleGroupChange = (newGroup: string) => {
-    setDeviceGroup(newGroup);
-    const validTypes = mergedCatalog.deviceTypesByClass[newGroup] || [];
+    setDeviceGroupOverride(newGroup);
+    const validTypes = mergedCatalog?.deviceTypesByClass[newGroup] ?? [];
     if (!validTypes.includes(deviceType)) {
       setDeviceType(validTypes[0] || '');
     }
@@ -193,11 +194,12 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
       return;
     }
     try {
-      const initialGroup = resolveInitialGroup(device, mergedCatalog.deviceTypesByClass);
-      const initialType = resolveInitialType(device);
-      const hardwareSelectionChanged = deviceGroup !== initialGroup || deviceType !== initialType;
-      const authoritativeTypes = mergedCatalog.deviceTypesByClass[deviceGroup] || [];
-      if (hardwareSelectionChanged && !authoritativeTypes.includes(deviceType)) {
+      const hardwareSelectionChanged =
+        (deviceGroupOverride !== null && deviceGroupOverride !== initialGroup) || deviceType !== initialType;
+      if (
+        hardwareSelectionChanged &&
+        (!mergedCatalog || !deviceGroup || !getTypesForGroup(deviceGroup).includes(deviceType))
+      ) {
         throw new Error('Select a device group and hardware type from the current FMS catalog before saving hardware changes.');
       }
 
@@ -210,8 +212,10 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
       const payload: Record<string, unknown> = {
         name,
         description,
-        deviceGroup,
-        platform: deviceGroup.toUpperCase(),
+        ...(mergedCatalog && {
+          deviceGroup,
+          platform: deviceGroup.toUpperCase(),
+        }),
         devClass,
         doNotAllowOverrides: ignoreOverrides,
       };
@@ -241,7 +245,7 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
         };
       }
 
-      if (deviceType) {
+      if (mergedCatalog && deviceType) {
         payload.deviceType = deviceType;
       }
 
@@ -289,31 +293,7 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
   return (
     <Box p={6}>
       <VStack align="stretch" gap={6}>
-        {isDeviceCatalogError && (
-          <Flex
-            p={3}
-            gap={3}
-            align="center"
-            bg="#fff7ed"
-            border="1px solid #fed7aa"
-            borderRadius="8px"
-          >
-            <Icon name="alertTriangle" size={18} color="#c2410c" />
-            <Box flex="1">
-              <Text fontSize="13px" fontWeight="700" color="#9a3412">
-                Hardware catalog unavailable
-              </Text>
-              <Text fontSize="12px" color="#9a3412">
-                {deviceCatalogError instanceof Error
-                  ? deviceCatalogError.message
-                  : 'FMS could not return the authoritative device groups and hardware types.'}
-              </Text>
-            </Box>
-            <Button size="xs" variant="outline" onClick={() => void refetchDeviceCatalog()}>
-              Retry
-            </Button>
-          </Flex>
-        )}
+        <FirmwareCatalogStatus {...catalogQuery} />
 
         {/* Row 1: Primary Identification & Platform Hierarchy */}
         <SimpleGrid columns={{ base: 1, md: 2, lg: 4, xl: 7 }} gap={4}>
@@ -372,7 +352,7 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
               value={deviceGroup}
               onChange={(e) => handleGroupChange(e.target.value)}
               style={selectStyle}
-              disabled={isDeviceCatalogLoading || isDeviceCatalogError}
+              disabled={!mergedCatalog}
             >
               {!deviceGroup && <option value="">Select device group</option>}
               {availableDeviceClasses.map((cls) => (
@@ -396,18 +376,21 @@ export const MainConfigSubTab: React.FC<MainConfigSubTabProps> = ({ device }) =>
             </Text>
             <select
               value={deviceType}
-              onChange={(e) => setDeviceType(e.target.value)}
+              onChange={(e) => {
+                setDeviceGroupOverride(deviceGroup);
+                setDeviceType(e.target.value);
+              }}
               style={selectStyle}
-              disabled={isDeviceCatalogLoading || isDeviceCatalogError}
+              disabled={!mergedCatalog || !deviceGroup}
             >
               {!deviceType && <option value="">Select device type</option>}
               {availableDeviceTypes.map((t) => (
                 <option key={t} value={t}>
-                  {mergedCatalog.missingDeviceTypes.has(t) ? `${t} (No firmware uploaded)` : t}
+                  {mergedCatalog?.missingDeviceTypes.has(t) ? `${t} (No firmware uploaded)` : t}
                 </option>
               ))}
             </select>
-            {deviceType && mergedCatalog.missingDeviceTypes.has(deviceType) && (
+            {deviceType && mergedCatalog?.missingDeviceTypes.has(deviceType) && (
               <MissingFirmwareBadge size="md" mt={1.5} />
             )}
           </Box>

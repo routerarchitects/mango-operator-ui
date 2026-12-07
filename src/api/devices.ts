@@ -1,5 +1,5 @@
 import { useEffect, useRef, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosProv, axiosGw, axiosMdu, axiosFms, getMduBaseUrl } from './client';
 import type {
   InventoryTagApiResponse,
@@ -1386,36 +1386,34 @@ export const useStartTelemetry = () => {
 
 export const FIRMWARE_CATALOG_STALE_TIME_MS = 30_000;
 
+const FIRMWARE_DEVICE_CATALOG_KEY = ['firmware-device-catalog'] as const;
+const DEVICE_TYPE_INFO_KEY = ['get-device-type-info'] as const;
+const MISSING_DEVICE_TYPE_INFO_KEY = ['get-missing-device-type-info'] as const;
+const AVAILABLE_FIRMWARE_KEY = ['available-firmware'] as const;
+
 export interface DeviceTypeInfoResponse {
   deviceTypes?: string[];
   deviceClasses?: string[];
   deviceTypesByClass?: Record<string, string[]>;
 }
 
-export const getDeviceTypeInfo = async (): Promise<DeviceTypeInfoResponse | null> => {
-  const res = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true');
-  return res.data;
-};
-
-export const useGetDeviceTypeInfo = () => {
-  return useQuery({
-    queryKey: ['get-device-type-info'],
-    queryFn: getDeviceTypeInfo,
-    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
-  });
-};
-
-export const getMissingDeviceTypeInfo = async (): Promise<DeviceTypeInfoResponse | null> => {
-  const res = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?missingDeviceSet=true');
-  return res.data;
-};
-
-export const useGetMissingDeviceTypeInfo = () => {
-  return useQuery({
-    queryKey: ['get-missing-device-type-info'],
-    queryFn: getMissingDeviceTypeInfo,
-    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
-  });
+const getFirmwareDeviceSet = async (
+  mode: 'deviceSet' | 'missingDeviceSet',
+  signal: AbortSignal
+): Promise<DeviceTypeInfoResponse> => {
+  const { data } = await axiosFms.get<DeviceTypeInfoResponse>(`firmwares?${mode}=true`, { signal });
+  // An FMS version without this query mode can return the regular firmware list.
+  if (
+    !Array.isArray(data?.deviceTypes) ||
+    !Array.isArray(data.deviceClasses) ||
+    !data.deviceTypesByClass ||
+    typeof data.deviceTypesByClass !== 'object' ||
+    Array.isArray(data.deviceTypesByClass) ||
+    !Object.values(data.deviceTypesByClass).every(Array.isArray)
+  ) {
+    throw new Error('FMS returned an invalid hardware catalog.');
+  }
+  return data;
 };
 
 export interface MergedDeviceTypeCatalog {
@@ -1475,41 +1473,64 @@ export const mergeDeviceTypeCatalogs = (
   };
 };
 
-/**
- * Fetches both FMS firmware catalog queries (`deviceSet=true` and `missingDeviceSet=true`)
- * and returns the memoized merged catalog alongside the primary catalog query status.
- */
-export const useMergedDeviceTypeCatalog = () => {
-  const {
-    data: fmsDeviceTypeInfo,
-    isLoading,
-    isError,
-    error,
-    refetch,
-  } = useGetDeviceTypeInfo();
-  const { data: missingDeviceTypeInfo } = useGetMissingDeviceTypeInfo();
+export const useMergedDeviceTypeCatalog = (enabled = true) => {
+  const queryClient = useQueryClient();
+  const { data, isPending, isFetching, refetch } = useQuery({
+    queryKey: FIRMWARE_DEVICE_CATALOG_KEY,
+    queryFn: async () => {
+      // Refresh both sources together. Each source keeps its own retry budget.
+      const [available, missing] = await Promise.allSettled([
+        queryClient.fetchQuery({
+          queryKey: DEVICE_TYPE_INFO_KEY,
+          queryFn: ({ signal }) => getFirmwareDeviceSet('deviceSet', signal),
+          staleTime: 0,
+        }),
+        queryClient.fetchQuery({
+          queryKey: MISSING_DEVICE_TYPE_INFO_KEY,
+          queryFn: ({ signal }) => getFirmwareDeviceSet('missingDeviceSet', signal),
+          staleTime: 0,
+        }),
+      ]);
+
+      return {
+        available: available.status === 'fulfilled' ? available.value : undefined,
+        missing: missing.status === 'fulfilled' ? missing.value : undefined,
+        failures: [
+          ...(available.status === 'rejected' ? ['Available firmware'] : []),
+          ...(missing.status === 'rejected' ? ['Discovered devices without firmware'] : []),
+        ],
+      };
+    },
+    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
+    refetchInterval: FIRMWARE_CATALOG_STALE_TIME_MS,
+    enabled,
+  });
 
   const mergedCatalog = useMemo(
-    () => mergeDeviceTypeCatalogs(fmsDeviceTypeInfo, missingDeviceTypeInfo),
-    [fmsDeviceTypeInfo, missingDeviceTypeInfo]
+    () => enabled && data?.available && data.missing
+      ? mergeDeviceTypeCatalogs(data.available, data.missing)
+      : undefined,
+    [enabled, data?.available, data?.missing]
   );
 
   return {
     mergedCatalog,
-    ...mergedCatalog,
-    isLoading,
-    isError,
-    error,
-    refetch,
+    isLoading: enabled && isPending,
+    failures: data?.failures ?? [],
+    isFetching,
+    refetch: () => refetch({ cancelRefetch: false }),
   };
 };
 
-export const invalidateFirmwareCatalogQueries = (client: {
-  invalidateQueries: (filters: { queryKey: readonly unknown[] }) => unknown;
-}): void => {
-  void client.invalidateQueries({ queryKey: ['get-device-type-info'] });
-  void client.invalidateQueries({ queryKey: ['get-missing-device-type-info'] });
-  void client.invalidateQueries({ queryKey: ['available-firmware'] });
+export const invalidateFirmwareCatalogQueries = (
+  client: Pick<QueryClient, 'cancelQueries' | 'invalidateQueries'>
+): void => {
+  // A firmware mutation needs a new pair even if a pre-mutation refresh is in flight.
+  void client.cancelQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
+  void client.cancelQueries({ queryKey: DEVICE_TYPE_INFO_KEY });
+  void client.cancelQueries({ queryKey: MISSING_DEVICE_TYPE_INFO_KEY });
+  void client.invalidateQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
+  void client.invalidateQueries({ queryKey: AVAILABLE_FIRMWARE_KEY });
 };
 
 export const uploadFirmware = async (payload: Record<string, unknown> | FormData): Promise<unknown> => {
@@ -1581,7 +1602,7 @@ export const getAvailableFirmwares = async (deviceType: string): Promise<FmsFirm
 export const useGetAvailableFirmware = (deviceType?: string) => {
   const clean = (deviceType || '').trim();
   return useQuery({
-    queryKey: ['available-firmware', clean],
+    queryKey: [...AVAILABLE_FIRMWARE_KEY, clean],
     queryFn: () => getAvailableFirmwares(clean),
     enabled: Boolean(clean),
   });

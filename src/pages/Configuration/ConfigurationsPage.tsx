@@ -129,8 +129,7 @@ const mapOwprovModularConfigToDeviceConfig = (cfg: ModularConfigurationApiRespon
     validation: 'passed',
     assignments: [],
     configType: 'modular',
-    platform: (cfg.deviceGroup as 'ap' | 'switch' | 'olg') || 'ap',
-    deviceGroup: cfg.deviceGroup || 'ap',
+    deviceGroup: cfg.deviceGroup,
     sections: {
       general: {
         name: cfg.name,

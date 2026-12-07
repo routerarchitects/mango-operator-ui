@@ -11,6 +11,8 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
+import { DeviceTypeSuggestions } from './DeviceTypeSuggestions';
 import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { themeColors } from '@/theme';
@@ -46,16 +48,6 @@ export interface ModularConfigModalProps {
   onSave: (config: DeviceConfiguration) => void;
   initialConfig?: DeviceConfiguration | null;
 }
-
-const COMMON_DEVICE_MODELS = [
-  '*',
-  'edgecore_eap101',
-  'edgecore_eap102',
-  'edgecore_ecs4100-12ph',
-  'indio_um-305ac',
-  'cig_wf188n',
-  'wlan_ap_generic',
-];
 
 /**
  * Safely extracts and merges uCentral configuration fragments from a DeviceConfiguration's modular blocks
@@ -101,6 +93,23 @@ const extractMergedUCentralJson = (config?: DeviceConfiguration | null): string 
   return '';
 };
 
+const isPlatform = (value?: string): value is PlatformType =>
+  value === 'ap' || value === 'switch' || value === 'olg';
+
+const inferPlatform = (
+  deviceTypes: string[],
+  typesByPlatform: Record<string, string[]>
+): PlatformType | undefined => {
+  const models = deviceTypes.filter((type) => type !== '*');
+  if (models.length === 0) return undefined;
+
+  const platforms = Object.keys(typesByPlatform).filter(isPlatform);
+  const [platform, ...others] = platforms.filter((group) =>
+    models.every((model) => typesByPlatform[group].includes(model))
+  );
+  return others.length === 0 ? platform : undefined;
+};
+
 export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
   isOpen,
   onClose,
@@ -111,9 +120,10 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
 
   const [isEditing, setIsEditing] = useState<boolean>(!isEditMode);
   const [name, setName] = useState<string>(initialConfig?.name || '');
-  const [platform, setPlatform] = useState<PlatformType>(
-    initialConfig?.platform || (initialConfig?.deviceGroup as PlatformType) || 'ap'
-  );
+  const [selectedPlatform, setPlatform] = useState<PlatformType | undefined>(() => {
+    const savedPlatform = (initialConfig?.platform ?? initialConfig?.deviceGroup)?.toLowerCase();
+    return initialConfig ? (isPlatform(savedPlatform) ? savedPlatform : undefined) : 'ap';
+  });
   const [description, setDescription] = useState<string>(initialConfig?.description || '');
   const [newNote, setNewNote] = useState<string>('');
   const [deviceTypes, setDeviceTypes] = useState<string[]>(
@@ -135,7 +145,16 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
   // Live Entities & Venues from OWPROV
   const { data: entities = [], isLoading: entitiesLoading } = useGetEntities();
   const { data: venues = [], isLoading: venuesLoading } = useGetVenues();
-  const { missingDeviceTypes } = useMergedDeviceTypeCatalog();
+  const catalogQuery = useMergedDeviceTypeCatalog(isOpen);
+  const { mergedCatalog } = catalogQuery;
+  const platform = selectedPlatform ?? (initialConfig && mergedCatalog
+    ? inferPlatform(initialConfig.devicetypes, mergedCatalog.deviceTypesByClass)
+    : undefined);
+  if (!selectedPlatform && platform) {
+    // Initialize once so subsequent catalog changes cannot alter the form platform.
+    setPlatform(platform);
+  }
+
 
   const [selectedEntityOverride, setSelectedEntityOverride] = useState<string | null>(null);
   const [selectedVenueOverride, setSelectedVenueOverride] = useState<string | null>(null);
@@ -298,6 +317,11 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
   };
 
   const handleSubmit = async () => {
+    if (!platform) {
+      setApiError('Select a device group before saving.');
+      return;
+    }
+
     if (!name.trim()) {
       setApiError('Configuration name is required.');
       return;
@@ -554,6 +578,7 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
     (configurationJson.trim().length > 0 && configurationJson.trim() !== '{}')
   );
   const isFormValid =
+    Boolean(platform) &&
     name.trim().length > 0 &&
     deviceTypes.length > 0 &&
     !jsonError &&
@@ -824,7 +849,8 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
                     Device Group <Text as="span" color="#dc2626">*</Text>
                   </Text>
                   <SelectDropdown
-                    value={platform}
+                    value={platform ?? ''}
+                    placeholder="Select device group"
                     onChange={(val) => setPlatform(val as PlatformType)}
                     options={[
                       { value: 'ap', label: 'AP' },
@@ -903,7 +929,7 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
                         fontFamily="monospace"
                       >
                         <Text>{dt}</Text>
-                        {missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="xs" />}
+                        {mergedCatalog?.missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="xs" />}
                         {!isDisabled && (
                           <Box
                             as="button"
@@ -997,28 +1023,18 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
                 </Box>
               </SimpleGrid>
 
-              {/* Quick device model recommendation chips */}
-              {!isDisabled && (
-                <HStack gap={1} wrap="wrap" mb={4}>
-                  <Text fontSize="11px" color={themeColors.text.muted}>
-                    Quick add models:
-                  </Text>
-                  {COMMON_DEVICE_MODELS.filter((m) => !deviceTypes.includes(m)).slice(0, 5).map((m) => (
-                    <Button
-                      key={m}
-                      size="xs"
-                      variant="outline"
-                      fontSize="10px"
-                      h="20px"
-                      px={1.5}
-                      borderColor={themeColors.panel.border}
-                      color={themeColors.text.secondary}
-                      onClick={() => setDeviceTypes([...deviceTypes, m])}
-                    >
-                      +{m}
-                    </Button>
-                  ))}
-                </HStack>
+              <FirmwareCatalogStatus {...catalogQuery} />
+              {!isDisabled && mergedCatalog && platform && (
+                <DeviceTypeSuggestions
+                  catalog={mergedCatalog}
+                  platform={platform}
+                  selected={deviceTypes}
+                  search={newDeviceTypeInput}
+                  onSelect={(type) => {
+                    setDeviceTypes([...deviceTypes, type]);
+                    setNewDeviceTypeInput('');
+                  }}
+                />
               )}
 
               {/* Row 3: Description, Note */}
@@ -1113,7 +1129,7 @@ export const ModularConfigModal: React.FC<ModularConfigModalProps> = ({
                   setConfigurationJson(compiledJson);
                   validateJson(compiledJson);
                 }}
-                disabled={isDisabled}
+                disabled={isDisabled || !platform}
               />
             </Box>
           </VStack>

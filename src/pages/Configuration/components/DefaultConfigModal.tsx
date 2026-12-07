@@ -9,6 +9,8 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
+import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
+import { DeviceTypeSuggestions } from './DeviceTypeSuggestions';
 import { MissingFirmwareBadge } from '@/components/ui/MissingFirmwareBadge';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { themeColors } from '@/theme';
@@ -30,16 +32,6 @@ export interface DefaultConfigModalProps {
   onSave: (config: DeviceConfiguration) => void;
   initialConfig?: DeviceConfiguration | null;
 }
-
-const COMMON_DEVICE_MODELS = [
-  '*',
-  'edgecore_eap101',
-  'edgecore_eap102',
-  'edgecore_ecs4100-12ph',
-  'indio_um-305ac',
-  'cig_wf188n',
-  'wlan_ap_generic',
-];
 
 export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
   isOpen,
@@ -66,7 +58,8 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  const { missingDeviceTypes } = useMergedDeviceTypeCatalog();
+  const catalogQuery = useMergedDeviceTypeCatalog(isOpen);
+  const { mergedCatalog } = catalogQuery;
   const [apiError, setApiError] = useState<string | null>(null);
   const [apiSuccess, setApiSuccess] = useState<string | null>(null);
 
@@ -489,7 +482,7 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
                     fontFamily="monospace"
                   >
                     <Text>{dt}</Text>
-                    {missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="sm" />}
+                    {mergedCatalog?.missingDeviceTypes.has(dt) && <MissingFirmwareBadge size="sm" />}
                     {!isDisabled && (
                       <Box
                         as="button"
@@ -529,28 +522,18 @@ export const DefaultConfigModal: React.FC<DefaultConfigModalProps> = ({
                 )}
               </Flex>
 
-              {/* Quick model recommendations */}
-              {!isDisabled && (
-                <HStack gap={1} wrap="wrap">
-                  <Text fontSize="11px" color={themeColors.text.muted}>
-                    Quick add:
-                  </Text>
-                  {COMMON_DEVICE_MODELS.filter((m) => !deviceTypes.includes(m)).slice(0, 5).map((m) => (
-                    <Button
-                      key={m}
-                      size="xs"
-                      variant="outline"
-                      fontSize="10px"
-                      h="20px"
-                      px={1.5}
-                      borderColor={themeColors.panel.border}
-                      color={themeColors.text.secondary}
-                      onClick={() => setDeviceTypes([...deviceTypes, m])}
-                    >
-                      +{m}
-                    </Button>
-                  ))}
-                </HStack>
+              <FirmwareCatalogStatus {...catalogQuery} />
+              {!isDisabled && mergedCatalog && (
+                <DeviceTypeSuggestions
+                  catalog={mergedCatalog}
+                  platform={platform}
+                  selected={deviceTypes}
+                  search={newDeviceTypeInput}
+                  onSelect={(type) => {
+                    setDeviceTypes([...deviceTypes, type]);
+                    setNewDeviceTypeInput('');
+                  }}
+                />
               )}
             </Box>
 
