@@ -1473,50 +1473,130 @@ export const mergeDeviceTypeCatalogs = (
   };
 };
 
+export interface DeviceTypeCatalogEntry {
+  deviceType: string;
+  platform: string;
+  firmwareAvailable: boolean;
+}
+
+export interface DeviceTypeCatalogResponse {
+  deviceTypes?: DeviceTypeCatalogEntry[];
+}
+
+const isValidUnifiedCatalog = (data: unknown): data is { deviceTypes: DeviceTypeCatalogEntry[] } =>
+  !!data &&
+  typeof data === 'object' &&
+  Array.isArray((data as DeviceTypeCatalogResponse).deviceTypes) &&
+  (data as DeviceTypeCatalogResponse).deviceTypes!.every(
+    (entry) =>
+      !!entry &&
+      typeof entry === 'object' &&
+      typeof entry.deviceType === 'string' &&
+      typeof entry.platform === 'string' &&
+      typeof entry.firmwareAvailable === 'boolean'
+  );
+
+export const toMergedDeviceTypeCatalog = (
+  catalog: DeviceTypeCatalogResponse
+): MergedDeviceTypeCatalog => {
+  const deviceClasses = new Set<string>();
+  const deviceTypes = new Set<string>();
+  const byClass: Record<string, Set<string>> = {};
+  const availableTypes = new Set<string>();
+  const missingDeviceTypes = new Set<string>();
+
+  for (const entry of catalog.deviceTypes || []) {
+    const dt = entry.deviceType.trim();
+    if (!dt) continue;
+    deviceTypes.add(dt);
+    const cls = entry.platform.trim();
+    if (cls) {
+      deviceClasses.add(cls);
+      if (!byClass[cls]) byClass[cls] = new Set<string>();
+      byClass[cls].add(dt);
+    }
+    if (entry.firmwareAvailable) {
+      availableTypes.add(dt);
+    } else {
+      missingDeviceTypes.add(dt);
+    }
+  }
+
+  for (const dt of availableTypes) {
+    missingDeviceTypes.delete(dt);
+  }
+
+  const deviceTypesByClass: Record<string, string[]> = {};
+  for (const [cls, set] of Object.entries(byClass)) {
+    deviceTypesByClass[cls] = Array.from(set);
+  }
+
+  return {
+    deviceClasses: Array.from(deviceClasses),
+    deviceTypes: Array.from(deviceTypes),
+    deviceTypesByClass,
+    missingDeviceTypes,
+  };
+};
+
+const getUnifiedDeviceTypeCatalog = async (
+  signal: AbortSignal
+): Promise<MergedDeviceTypeCatalog> => {
+  const { data } = await axiosFms.get<DeviceTypeCatalogResponse>('firmwares?deviceTypeCatalog=true', {
+    signal,
+  });
+  if (!isValidUnifiedCatalog(data)) {
+    throw new Error('FMS returned an invalid unified device-type catalog.');
+  }
+  return toMergedDeviceTypeCatalog(data);
+};
+
 export const useMergedDeviceTypeCatalog = (enabled = true) => {
   const queryClient = useQueryClient();
-  const { data, isPending, isFetching, refetch } = useQuery({
+  const { data, isPending, isFetching, isError, refetch } = useQuery({
     queryKey: FIRMWARE_DEVICE_CATALOG_KEY,
-    queryFn: async () => {
-      // Refresh both sources together. Each source keeps its own retry budget.
-      const [available, missing] = await Promise.allSettled([
-        queryClient.fetchQuery({
-          queryKey: DEVICE_TYPE_INFO_KEY,
-          queryFn: ({ signal }) => getFirmwareDeviceSet('deviceSet', signal),
-          staleTime: 0,
-        }),
-        queryClient.fetchQuery({
-          queryKey: MISSING_DEVICE_TYPE_INFO_KEY,
-          queryFn: ({ signal }) => getFirmwareDeviceSet('missingDeviceSet', signal),
-          staleTime: 0,
-        }),
-      ]);
+    queryFn: async ({ signal }) => {
+      try {
+        const unified = await getUnifiedDeviceTypeCatalog(signal);
+        return { unified, failures: [] as string[] };
+      } catch {
+        // Fallback for rolling upgrades against older FMS instances without deviceTypeCatalog=true.
+        const [available, missing] = await Promise.allSettled([
+          queryClient.fetchQuery({
+            queryKey: DEVICE_TYPE_INFO_KEY,
+            queryFn: ({ signal: s }) => getFirmwareDeviceSet('deviceSet', s),
+            staleTime: 0,
+          }),
+          queryClient.fetchQuery({
+            queryKey: MISSING_DEVICE_TYPE_INFO_KEY,
+            queryFn: ({ signal: s }) => getFirmwareDeviceSet('missingDeviceSet', s),
+            staleTime: 0,
+          }),
+        ]);
 
-      return {
-        available: available.status === 'fulfilled' ? available.value : undefined,
-        missing: missing.status === 'fulfilled' ? missing.value : undefined,
-        failures: [
+        if (available.status === 'fulfilled' && missing.status === 'fulfilled') {
+          return {
+            unified: mergeDeviceTypeCatalogs(available.value, missing.value),
+            failures: [] as string[],
+          };
+        }
+
+        const failures = [
           ...(available.status === 'rejected' ? ['Available firmware'] : []),
           ...(missing.status === 'rejected' ? ['Discovered devices without firmware'] : []),
-        ],
-      };
+        ];
+        throw new Error(`Failed to load device-type catalog: ${failures.join(', ')}`);
+      }
     },
     staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
     refetchInterval: FIRMWARE_CATALOG_STALE_TIME_MS,
     enabled,
   });
 
-  const mergedCatalog = useMemo(
-    () => enabled && data?.available && data.missing
-      ? mergeDeviceTypeCatalogs(data.available, data.missing)
-      : undefined,
-    [enabled, data?.available, data?.missing]
-  );
-
   return {
-    mergedCatalog,
+    mergedCatalog: enabled ? data?.unified : undefined,
     isLoading: enabled && isPending,
-    failures: data?.failures ?? [],
+    failures: isError ? ['Device-type catalog'] : (data?.failures ?? []),
     isFetching,
     refetch: () => refetch({ cancelRefetch: false }),
   };
