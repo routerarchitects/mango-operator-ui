@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Flex, HStack, Link, Table, Text } from '@chakra-ui/react';
+import { Alert, Box, Button, HStack, Link, Table, Text } from '@chakra-ui/react';
 import { Link as RouterLink } from 'react-router-dom';
 import { getApiErrorMessage } from '@/api/errors';
 import { useFleetRevisions, type FmsFleetRevisionList } from '@/api/fms/devices';
 import { themeColors } from '@/theme';
-import { formatFirmwareDate } from './firmwareFormat';
+import { formatEpochSeconds } from '@/utils/format';
+import { OffsetPager } from './OffsetPager';
 
 const PAGE_SIZE = 25;
 const REVISION_LISTS = [
@@ -16,8 +17,6 @@ export const FleetRevisionsTab = () => {
   const [list, setList] = useState<FmsFleetRevisionList>('currentList');
   const [pageIndex, setPageIndex] = useState(0);
   const page = useFleetRevisions(list, { limit: PAGE_SIZE, offset: pageIndex * PAGE_SIZE });
-  const total = page.data?.total;
-  const totalPages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <Box bg={themeColors.panel.bg} border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px">
@@ -59,7 +58,7 @@ export const FleetRevisionsTab = () => {
                   </Link>
                 </Table.Cell>
                 <Table.Cell>{revision || '—'}</Table.Cell>
-                <Table.Cell>{formatFirmwareDate(upgraded, true)}</Table.Cell>
+                <Table.Cell>{formatEpochSeconds(upgraded, true)}</Table.Cell>
               </Table.Row>
             ))}
           </Table.Body>
@@ -80,19 +79,13 @@ export const FleetRevisionsTab = () => {
         <Text p={4} fontSize="sm" color={themeColors.text.secondary}>No devices in this revision list.</Text>
       )}
 
-      <Flex p={3} align="center" justify="space-between" wrap="wrap" gap={3} borderTop="1px solid" borderColor={themeColors.panel.border}>
-        <Text aria-live="polite" fontSize="sm" color={themeColors.text.secondary}>
-          Page {pageIndex + 1}{totalPages === undefined ? '' : ` of ${totalPages}`}
-        </Text>
-        <HStack gap={2}>
-          <Button size="sm" variant="outline" disabled={pageIndex === 0} onClick={() => setPageIndex(pageIndex - 1)}>
-            Previous
-          </Button>
-          <Button size="sm" variant="outline" disabled={!page.data?.hasMore} onClick={() => setPageIndex(pageIndex + 1)}>
-            Next
-          </Button>
-        </HStack>
-      </Flex>
+      <OffsetPager
+        pageIndex={pageIndex}
+        pageSize={PAGE_SIZE}
+        total={page.data?.total}
+        hasMore={page.data?.hasMore}
+        onPageChange={setPageIndex}
+      />
     </Box>
   );
 };

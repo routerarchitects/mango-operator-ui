@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosFms } from '../client';
 import { getFmsCapabilities } from './capabilities';
-import { isFmsEndpointMissing } from './errors';
+import { hasFmsResponseStatus, isFmsEndpointMissing } from './errors';
 import { normalizeFmsPlatform, normalizeOffsetPage } from './normalization';
 import type {
   FirmwareItem, FirmwareListPage, FirmwareNote, FmsOffsetOptions, FmsOffsetPage, FmsPlatform,
@@ -21,20 +21,66 @@ interface FirmwareListPayload extends Partial<FmsOffsetPage> {
   firmwares?: FirmwarePayload[];
 }
 
-const normalizeFirmware = ({ deviceClass, platform, ...firmware }: FirmwarePayload): FirmwareItem => ({
+const isLegacyReleaseCandidate = (revision: string): boolean => {
+  const tokens = revision.split('/');
+  return tokens.length === 2 && tokens[1].trim().startsWith('TIP-v');
+};
+
+const normalizeFirmware = (
+  { deviceClass, platform, ...firmware }: FirmwarePayload,
+  legacy = getFmsCapabilities().flavor === 'owfms',
+): FirmwareItem => ({
   ...firmware,
   platform: normalizeFmsPlatform(platform ?? deviceClass),
+  isRC: legacy ? isLegacyReleaseCandidate(firmware.revision) : firmware.isRC,
 });
+
+const getLegacyReleaseCandidatesPage = async (
+  deviceType: string | undefined,
+  { limit, offset }: Required<FmsOffsetOptions>,
+  signal?: AbortSignal,
+): Promise<FirmwareListPage> => {
+  const items: FirmwareItem[] = [];
+  let skipped = 0;
+
+  // owfms applies rcOnly after its database LIMIT/OFFSET. Count candidates in the unfiltered pages.
+  for (let sourceOffset = 0; ; sourceOffset += limit) {
+    const { data } = await axiosFms.get<FirmwareListPayload>('firmwares', {
+      params: { deviceType, limit, offset: sourceOffset },
+      signal,
+    }).catch((error: unknown) => {
+      if (deviceType && hasFmsResponseStatus(error, 404)) return { data: { firmwares: [] } };
+      throw error;
+    });
+    const sourceItems = data.firmwares ?? [];
+    for (const firmware of sourceItems) {
+      const item = normalizeFirmware(firmware, true);
+      if (!item.isRC) continue;
+      if (skipped < offset) {
+        skipped += 1;
+        continue;
+      }
+      if (items.length === limit) return { items, limit, offset, hasMore: true };
+      items.push(item);
+    }
+    if (!sourceItems.length || sourceItems.length < limit) return { items, limit, offset, hasMore: false };
+  }
+};
 
 export const getFirmwaresPage = async (
   { limit = 25, offset = 0, ...filters }: FirmwareListOptions = {},
   signal?: AbortSignal,
 ): Promise<FirmwareListPage> => {
+  const legacy = getFmsCapabilities().flavor === 'owfms';
+  if (legacy && filters.rcOnly) {
+    return getLegacyReleaseCandidatesPage(filters.deviceType, { limit, offset }, signal);
+  }
+
   const { data } = await axiosFms.get<FirmwareListPayload>('firmwares', {
     params: { ...filters, limit, offset },
     signal,
   });
-  const items = (data.firmwares ?? []).map(normalizeFirmware);
+  const items = (data.firmwares ?? []).map((firmware) => normalizeFirmware(firmware, legacy));
   return { items, ...normalizeOffsetPage(data, { limit, offset }, items.length) };
 };
 
@@ -100,6 +146,49 @@ export const updateFirmwareMetadata = async ({
 export const syncS3Catalog = async (): Promise<unknown> => {
   const { data } = await axiosFms.put('firmwares?update=true');
   return data;
+};
+
+const S3_SYNC_POLL_INTERVAL_MS = 2_000;
+const S3_SYNC_CONFIRMATION_TIMEOUT_MS = 60_000;
+
+const getS3CatalogUpdateTime = async (signal: AbortSignal): Promise<number | undefined> => {
+  const { data } = await axiosFms.get<{ lastUpdateTime?: number }>('firmwares?updateTimeOnly=true', { signal });
+  const timestamp = data?.lastUpdateTime;
+  return typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : undefined;
+};
+
+const requestS3CatalogSync = async () => {
+  const previousUpdate = await getS3CatalogUpdateTime(AbortSignal.timeout(S3_SYNC_POLL_INTERVAL_MS))
+    .catch(() => undefined);
+  await syncS3Catalog();
+  return previousUpdate;
+};
+
+const waitForS3CatalogPoll = (signal: AbortSignal) => new Promise<void>((resolve) => {
+  const finish = () => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', finish);
+    resolve();
+  };
+  const timer = setTimeout(finish, S3_SYNC_POLL_INTERVAL_MS);
+  signal.addEventListener('abort', finish, { once: true });
+});
+
+const waitForS3CatalogUpdate = async (previousUpdate: number, signal: AbortSignal): Promise<boolean> => {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), S3_SYNC_CONFIRMATION_TIMEOUT_MS);
+  const pollSignal = AbortSignal.any([signal, deadline.signal]);
+  try {
+    while (!pollSignal.aborted) {
+      await waitForS3CatalogPoll(pollSignal);
+      if (pollSignal.aborted) break;
+      const timestamp = await getS3CatalogUpdateTime(pollSignal).catch(() => undefined);
+      if (timestamp !== undefined && timestamp !== previousUpdate) return true;
+    }
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 export const FIRMWARE_CATALOG_STALE_TIME_MS = 30_000;
@@ -338,8 +427,25 @@ export const useUpdateFirmwareMetadata = () => {
 
 export const useSyncS3Catalog = () => {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: syncS3Catalog,
-    onSuccess: () => invalidateFirmwareCatalogQueries(queryClient),
+  const mutation = useMutation({ mutationFn: requestS3CatalogSync });
+  const previousUpdate = mutation.data;
+  const canCheckCatalog = mutation.isSuccess && previousUpdate !== undefined;
+  const confirmation = useQuery({
+    queryKey: ['s3-catalog-sync', mutation.submittedAt, previousUpdate],
+    enabled: canCheckCatalog,
+    queryFn: async ({ signal }) => {
+      if (previousUpdate === undefined) return false;
+      const updated = await waitForS3CatalogUpdate(previousUpdate, signal);
+      if (updated) invalidateFirmwareCatalogQueries(queryClient);
+      return updated;
+    },
+    gcTime: 0,
+    retry: false,
+    staleTime: Infinity,
   });
+  return {
+    ...mutation,
+    catalogUpdated: mutation.isSuccess && !canCheckCatalog ? false : confirmation.data,
+    checkingCatalog: canCheckCatalog && confirmation.isPending,
+  };
 };

@@ -181,3 +181,59 @@ test('Inventory Health links registered devices and offers upload for a Device T
   assert.match(markup, /<button[^>]*disabled=""[^>]*>Previous<\/button>/);
   assert.match(markup, /<button(?:(?!disabled)[^>])*>Next<\/button>/);
 });
+
+test('Inventory Health can filter by an exact Device Type absent from the catalog', () => {
+  const catalogType = 'fixture_catalog_ap';
+  const customType = 'Fixture_Unregistered-Only';
+  const filters = [];
+  const hooks = {
+    useMemo: (factory) => factory(),
+    useState: (initial) => {
+      const index = hooks.index++;
+      const state = hooks.state;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (next) => {
+        state[index] = typeof next === 'function' ? next(state[index]) : next;
+      }];
+    },
+  };
+  function renderComponent(Component, props, state) {
+    hooks.state = state;
+    hooks.index = 0;
+    return Component(props);
+  }
+  function find(node, type) {
+    if (node?.type === type) return node;
+    const children = node?.props?.children;
+    return (Array.isArray(children) ? children.flat(Infinity) : [children])
+      .filter(Boolean).map((child) => find(child, type)).find(Boolean);
+  }
+  const load = createSourceLoader({ moduleOverrides: {
+    react: hooks,
+    '@tanstack/react-query': { useQuery: ({ queryKey }) => {
+      if (queryKey[0] === 'firmware-device-catalog') {
+        return { data: { deviceTypes: [catalogType], missingDeviceTypes: new Set() } };
+      }
+      filters.push(queryKey.at(-1));
+      return {};
+    } },
+  } });
+  const { InventoryHealthTab } = load('pages/Firmware/InventoryHealthTab');
+  const { DeviceTypeFilter } = load('pages/Firmware/DeviceTypeFilter');
+  const inventoryState = [];
+  const filterState = [];
+  const renderInventory = () => renderComponent(InventoryHealthTab, {}, inventoryState);
+  const renderFilter = () => renderComponent(
+    DeviceTypeFilter, find(renderInventory(), DeviceTypeFilter).props, filterState,
+  );
+
+  let combobox = renderFilter();
+  assert.deepEqual(combobox.props.collection.items, [catalogType]);
+  combobox.props.onInputValueChange({ inputValue: ` ${customType} `, reason: 'input-change' });
+  combobox = renderFilter();
+  assert.deepEqual(combobox.props.collection.items, [customType]);
+  combobox.props.onValueChange({ value: [customType] });
+  renderInventory();
+  assert.equal(filters.at(-1).deviceType, customType);
+  assert.equal(renderFilter().props.inputValue, customType);
+});

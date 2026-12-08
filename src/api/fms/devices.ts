@@ -161,7 +161,10 @@ export const getFmsInventoryDevices = async (
 
 interface DeviceInformationPayload extends Omit<FmsDeviceInformation, 'platform' | 'history' | 'latestFirmwareAvailable'> {
   platform?: string | null;
-  history?: FmsRevisionHistoryEntry[] | { history?: FmsRevisionHistoryEntry[] };
+  history?: FmsRevisionHistoryEntry[] | {
+    history?: FmsRevisionHistoryEntry[];
+    deviceTypes?: FmsRevisionHistoryEntry[];
+  };
   currentFirmwareVersion?: string | null;
   latestFirmwareURI?: string;
   latestRevision?: string | null;
@@ -184,7 +187,7 @@ export const getDeviceInformation = async (
     deviceType: data.deviceType || undefined,
     platform: normalizeFmsPlatform(data.platform),
     status: data.status,
-    history: Array.isArray(data.history) ? data.history : data.history?.history ?? [],
+    history: Array.isArray(data.history) ? data.history : data.history?.history ?? data.history?.deviceTypes ?? [],
     currentFirmware: data.currentFirmware || data.currentFirmwareVersion || undefined,
     currentFirmwareDate: data.currentFirmwareDate || undefined,
     latestFirmware,

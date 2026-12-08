@@ -1,5 +1,6 @@
 import { isAxiosError } from 'axios';
-import { axiosFms, getFmsFlavor } from '../client';
+import { getFmsFlavor } from '../client';
+import { isFmsAvailable } from '../endpoints';
 
 export const hasFmsResponseStatus = (error: unknown, status: number): boolean =>
   isAxiosError(error) && error.response?.status === status;
@@ -16,4 +17,4 @@ export const isFmsUnsupportedEndpointError = (error: unknown): boolean => {
   return /(?:^|\/)(?:deviceReport|(?:deviceInformation|connectedDevice)\/[^/]+)\/?$/.test(path);
 };
 
-export const isFmsEndpointMissing = (): boolean => !axiosFms.defaults.baseURL;
+export const isFmsEndpointMissing = (): boolean => !isFmsAvailable();

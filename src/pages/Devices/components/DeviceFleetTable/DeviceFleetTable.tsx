@@ -13,6 +13,7 @@ import {
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
+import { formatBytes } from '@/utils/format';
 import { useDevicesUiStore } from '@/stores/devicesUiStore';
 import {
   usePaginatedFleetDevices,
@@ -45,7 +46,6 @@ import { DeviceScriptModal } from '../DeviceWorkspace/modals/DeviceScriptModal';
 import { DeviceReEnrollModal } from '../DeviceWorkspace/modals/DeviceReEnrollModal';
 import { DeviceExportStatsModal } from '../DeviceWorkspace/modals/DeviceExportStatsModal';
 import {
-  formatBytes,
   formatUptimeDuration,
   formatCertExpiry,
   formatRelative,

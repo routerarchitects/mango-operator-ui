@@ -2,9 +2,9 @@ import { Box, Button, Dialog, Flex, Portal, SimpleGrid, Stack, Text } from '@cha
 import { getApiErrorMessage } from '@/api/errors';
 import { useGetFirmwareById } from '@/api/fms/catalog';
 import type { FirmwareItem } from '@/api/fms/types';
-import { formatBytes } from '@/pages/Devices/components/DeviceFleetTable/deviceTableHelpers';
 import { themeColors } from '@/theme';
-import { formatFirmwareDate, formatFirmwarePlatform } from './firmwareFormat';
+import { formatBytes, formatEpochSeconds } from '@/utils/format';
+import { formatFirmwarePlatform } from './firmwareFormat';
 
 interface FirmwareDetailsDialogProps {
   firmwareId: string | null;
@@ -19,9 +19,9 @@ const FirmwareDetails = ({ item }: { item: FirmwareItem }) => {
     { label: 'Revision', value: item.revision },
     { label: 'Release', value: item.release },
     { label: 'Image', value: item.image },
-    { label: 'Image Date', value: formatFirmwareDate(item.imageDate) },
+    { label: 'Image Date', value: formatEpochSeconds(item.imageDate) },
     { label: 'Size', value: formatBytes(item.size) },
-    { label: 'Created', value: formatFirmwareDate(item.created) },
+    { label: 'Created', value: formatEpochSeconds(item.created) },
     { label: 'Uploader', value: item.uploader },
     { label: 'Download Count', value: item.downloadCount },
     { label: 'Status', value: item.status },
@@ -54,7 +54,7 @@ const FirmwareDetails = ({ item }: { item: FirmwareItem }) => {
                 <Text fontSize="sm" whiteSpace="pre-wrap" overflowWrap="anywhere">{note.note}</Text>
                 {(note.createdBy || note.created) && (
                   <Text mt={1} fontSize="xs" color={themeColors.text.secondary}>
-                    {[note.createdBy, note.created && formatFirmwareDate(note.created)].filter(Boolean).join(' · ')}
+                    {[note.createdBy, note.created && formatEpochSeconds(note.created)].filter(Boolean).join(' · ')}
                   </Text>
                 )}
               </Box>

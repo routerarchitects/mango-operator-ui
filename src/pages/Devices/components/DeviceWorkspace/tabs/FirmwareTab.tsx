@@ -15,17 +15,12 @@ import {
 } from '@/api/fms/errors';
 import { themeColors } from '@/theme';
 import type { UnifiedFleetDevice } from '@/types/device';
+import { formatEpochSeconds } from '@/utils/format';
 import { getRevision } from '../../DeviceFleetTable/deviceTableHelpers';
 import { FirmwareAgeBadge } from '../../common/FirmwareAgeBadge';
 import { DeviceFirmwareUpgradeModal } from '../modals/DeviceFirmwareUpgradeModal';
 
 const HISTORY_PAGE_SIZE = 25;
-
-function formatDate(timestamp?: number, includeTime = false): string {
-  if (!timestamp) return '—';
-  const date = new Date(timestamp * 1000);
-  return includeTime ? date.toLocaleString() : date.toLocaleDateString();
-}
 
 function FirmwareCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -72,9 +67,9 @@ function FmsDeviceSummary({ serialNumber }: { serialNumber: string }) {
           <SimpleGrid as="dl" columns={{ base: 1, md: 2 }} gap={3}>
             <FirmwareField label="Status">{connected?.status ?? info?.status ?? 'Unknown'}</FirmwareField>
             <FirmwareField label="Endpoint">{connected?.endPoint || '—'}</FirmwareField>
-            <FirmwareField label="Last update">{formatDate(connected?.lastUpdate, true)}</FirmwareField>
-            <FirmwareField label="Current firmware date">{formatDate(info?.currentFirmwareDate)}</FirmwareField>
-            <FirmwareField label="Latest firmware date">{formatDate(info?.latestFirmwareDate)}</FirmwareField>
+            <FirmwareField label="Last update">{formatEpochSeconds(connected?.lastUpdate, true)}</FirmwareField>
+            <FirmwareField label="Current firmware date">{formatEpochSeconds(info?.currentFirmwareDate)}</FirmwareField>
+            <FirmwareField label="Latest firmware date">{formatEpochSeconds(info?.latestFirmwareDate)}</FirmwareField>
           </SimpleGrid>
         ) : !loading && !unsupported && !failed && (
           <Text fontSize="13px" color={themeColors.text.secondary}>No FMS device information recorded.</Text>
@@ -120,7 +115,7 @@ function DeviceRevisionHistory({ serialNumber }: { serialNumber: string }) {
             <Table.Body>
               {rows.map((transition) => (
                 <Table.Row key={transition.id}>
-                  <Table.Cell>{formatDate(transition.upgraded, true)}</Table.Cell>
+                  <Table.Cell>{formatEpochSeconds(transition.upgraded, true)}</Table.Cell>
                   <Table.Cell>{transition.fromRelease || '—'}</Table.Cell>
                   <Table.Cell>{transition.toRelease || '—'}</Table.Cell>
                   <Table.Cell>{transition.commandUUID || '—'}</Table.Cell>
@@ -179,7 +174,7 @@ export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
             <SimpleGrid as="dl" columns={{ base: 1, md: 2 }} gap={3}>
               <FirmwareField label="Running revision">{device.firmware ? getRevision(device.firmware) : '—'}</FirmwareField>
               <FirmwareField label="Latest revision">{age?.latestRevision || '—'}</FirmwareField>
-              <FirmwareField label="Latest build date">{formatDate(age?.latestImageDate)}</FirmwareField>
+              <FirmwareField label="Latest build date">{formatEpochSeconds(age?.latestImageDate)}</FirmwareField>
             </SimpleGrid>
           </VStack>
         </FirmwareCard>

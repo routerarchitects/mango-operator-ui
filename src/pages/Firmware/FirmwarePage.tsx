@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ComponentType } from 'react';
 import { Box, Button, Tabs, Text, VStack } from '@chakra-ui/react';
 import { useSearchParams } from 'react-router-dom';
 import { isFmsAvailable, useEndpointsStore } from '@/api/endpoints';
@@ -11,11 +11,16 @@ import { FirmwareReportTab } from './FirmwareReportTab';
 import { FleetRevisionsTab } from './FleetRevisionsTab';
 import { InventoryHealthTab } from './InventoryHealthTab';
 
-const FIRMWARE_TABS: { id: FirmwareTab; label: string; capability?: keyof FmsCapabilities }[] = [
-  { id: 'catalog', label: 'Catalog' },
-  { id: 'report', label: 'Firmware Report', capability: 'supportsDeviceReport' },
-  { id: 'revisions', label: 'Fleet Revisions', capability: 'supportsFleetRevisions' },
-  { id: 'inventory', label: 'Inventory Health', capability: 'supportsInventoryHealth' },
+const FIRMWARE_TABS: {
+  id: FirmwareTab;
+  label: string;
+  capability?: keyof Omit<FmsCapabilities, 'flavor'>;
+  Panel: ComponentType<{ capabilities: FmsCapabilities }>;
+}[] = [
+  { id: 'catalog', label: 'Catalog', Panel: CatalogTab },
+  { id: 'report', label: 'Firmware Report', capability: 'supportsDeviceReport', Panel: FirmwareReportTab },
+  { id: 'revisions', label: 'Fleet Revisions', capability: 'supportsFleetRevisions', Panel: FleetRevisionsTab },
+  { id: 'inventory', label: 'Inventory Health', capability: 'supportsInventoryHealth', Panel: InventoryHealthTab },
 ];
 
 export const FirmwarePage = () => {
@@ -85,24 +90,11 @@ export const FirmwarePage = () => {
               </Tabs.Trigger>
             ))}
           </Tabs.List>
-          <Tabs.Content value="catalog">
-            <CatalogTab capabilities={capabilities} />
-          </Tabs.Content>
-          {capabilities.supportsDeviceReport && (
-            <Tabs.Content value="report">
-              <FirmwareReportTab />
+          {tabs.map(({ id, Panel }) => (
+            <Tabs.Content key={id} value={id}>
+              <Panel capabilities={capabilities} />
             </Tabs.Content>
-          )}
-          {capabilities.supportsFleetRevisions && (
-            <Tabs.Content value="revisions">
-              <FleetRevisionsTab />
-            </Tabs.Content>
-          )}
-          {capabilities.supportsInventoryHealth && (
-            <Tabs.Content value="inventory">
-              <InventoryHealthTab />
-            </Tabs.Content>
-          )}
+          ))}
         </Tabs.Root>
       )}
     </Box>

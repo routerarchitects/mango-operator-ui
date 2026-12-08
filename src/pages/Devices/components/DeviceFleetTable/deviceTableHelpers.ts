@@ -2,15 +2,6 @@
  * Helper formatting utilities for device fleet table columns
  */
 
-export const formatBytes = (bytes?: number): string => {
-  if (bytes === undefined || bytes === null || bytes === 0) return '-';
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const k = 1024;
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  if (i <= 0) return `${bytes} B`;
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
-};
-
 export const formatUptimeDuration = (seconds?: number): string => {
   if (!seconds || seconds <= 0) return '-';
   let rem = seconds;

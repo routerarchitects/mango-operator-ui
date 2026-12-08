@@ -1,20 +1,21 @@
 import { useState } from 'react';
-import { Badge, Box, Button, Flex, HStack, NativeSelect, Switch, Table, Text } from '@chakra-ui/react';
+import { Badge, Box, Button, Flex, HStack, Switch, Table, Text } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import { useGetFirmwaresPage, useMergedDeviceTypeCatalog, useSyncS3Catalog } from '@/api/fms/catalog';
 import type { FmsCapabilities } from '@/api/fms/capabilities';
 import type { FirmwareItem } from '@/api/fms/types';
 import { Icon } from '@/components/icons/Icon';
 import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
-import { formatBytes } from '@/pages/Devices/components/DeviceFleetTable/deviceTableHelpers';
 import { useFirmwareUiStore } from '@/stores/firmwareUiStore';
 import { themeColors } from '@/theme';
+import { formatBytes, formatEpochSeconds } from '@/utils/format';
 import { DeleteFirmwareModal } from './DeleteFirmwareModal';
 import { EditFirmwareMetadataModal } from './EditFirmwareMetadataModal';
 import { DeviceTypeFilter } from './DeviceTypeFilter';
 import { FirmwareDetailsDialog } from './FirmwareDetailsDialog';
+import { OffsetPager } from './OffsetPager';
 import { UploadFirmwareModal } from './UploadFirmwareModal';
-import { formatFirmwareDate, formatFirmwarePlatform } from './firmwareFormat';
+import { formatFirmwarePlatform } from './firmwareFormat';
 
 const EMPTY_DEVICE_TYPES: string[] = [];
 const PAGE_SIZES = [25, 50, 100];
@@ -36,8 +37,6 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
     offset: pageIndex * pageSize,
   });
   const sync = useSyncS3Catalog();
-  const total = page.data?.total;
-  const totalPages = total === undefined ? undefined : Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <Box bg={themeColors.panel.bg} border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px">
@@ -66,7 +65,7 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
         {capabilities.canSyncS3Catalog && (
           <HStack gap={3} wrap="wrap">
             <Badge variant="subtle">Read-only catalog (S3-managed)</Badge>
-            <Button size="sm" variant="outline" loading={sync.isPending} onClick={() => sync.mutate()}>
+            <Button size="sm" variant="outline" loading={sync.isPending || sync.checkingCatalog} onClick={() => sync.mutate()}>
               <Icon name="refresh" size={15} />
               Sync S3 Catalog
             </Button>
@@ -82,7 +81,12 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
               {getApiErrorMessage(sync.error, 'Could not sync the S3 catalog.')}
             </Text>
           )}
-          {sync.isSuccess && <Text role="status" fontSize="sm">S3 catalog synced.</Text>}
+          {sync.isSuccess && (
+            <Text role="status" fontSize="sm">
+              {sync.catalogUpdated ? 'S3 catalog refreshed.' : 'S3 catalog sync requested.'}
+              {sync.catalogUpdated === false && ' A catalog update could not be confirmed.'}
+            </Text>
+          )}
         </Box>
       )}
 
@@ -114,7 +118,7 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
                     {!item.isRC && !item.latest && '—'}
                   </HStack>
                 </Table.Cell>
-                <Table.Cell>{formatFirmwareDate(item.imageDate)}</Table.Cell>
+                <Table.Cell>{formatEpochSeconds(item.imageDate)}</Table.Cell>
                 <Table.Cell textAlign="end">{formatBytes(item.size)}</Table.Cell>
                 <Table.Cell>
                   <HStack gap={2}>
@@ -170,39 +174,14 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
         <Text p={4} fontSize="sm" color={themeColors.text.secondary}>No firmware matches these filters.</Text>
       )}
 
-      <Flex
-        p={3}
-        align="center"
-        justify="space-between"
-        wrap="wrap"
-        gap={3}
-        borderTop="1px solid"
-        borderColor={themeColors.panel.border}
-      >
-        <HStack gap={3} fontSize="sm" color={themeColors.text.secondary}>
-          <Text aria-live="polite">
-            Page {pageIndex + 1}{totalPages === undefined ? '' : ` of ${totalPages}`}
-          </Text>
-          <NativeSelect.Root size="sm" w="auto">
-            <NativeSelect.Field
-              aria-label="Firmware rows per page"
-              value={pageSize}
-              onChange={(event) => setPageSize(Number(event.target.value))}
-            >
-              {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} per page</option>)}
-            </NativeSelect.Field>
-            <NativeSelect.Indicator />
-          </NativeSelect.Root>
-        </HStack>
-        <HStack gap={2}>
-          <Button size="sm" variant="outline" disabled={pageIndex === 0} onClick={() => setPageIndex(pageIndex - 1)}>
-            Previous
-          </Button>
-          <Button size="sm" variant="outline" disabled={!page.data?.hasMore} onClick={() => setPageIndex(pageIndex + 1)}>
-            Next
-          </Button>
-        </HStack>
-      </Flex>
+      <OffsetPager
+        pageIndex={pageIndex}
+        pageSize={pageSize}
+        total={page.data?.total}
+        hasMore={page.data?.hasMore}
+        onPageChange={setPageIndex}
+        pageSizeSelector={{ sizes: PAGE_SIZES, onChange: setPageSize }}
+      />
       {capabilities.canUploadFirmware && uploadOpen && <UploadFirmwareModal onClose={() => setUploadOpen(false)} />}
       {capabilities.canEditFirmware && editingId && (
         <EditFirmwareMetadataModal firmwareId={editingId} onClose={() => setEditingId(undefined)} />

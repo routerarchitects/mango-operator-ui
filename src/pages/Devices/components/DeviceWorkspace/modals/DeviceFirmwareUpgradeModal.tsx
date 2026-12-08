@@ -16,7 +16,7 @@ import { isFmsEndpointMissing } from '@/api/fms/errors';
 import { useUpgradeFirmware, useGetAvailableFirmware } from '@/api/devices';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { ToggleSwitch } from '@/pages/Configuration/components/ConfigurationSectionsCard/ToggleSwitch';
-import { formatBytes } from '@/pages/Devices/components/DeviceFleetTable/deviceTableHelpers';
+import { formatBytes } from '@/utils/format';
 import type { UnifiedFleetDevice } from '@/types/device';
 
 export interface DeviceFirmwareUpgradeModalProps {

@@ -8,8 +8,9 @@ import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import type { FmsDeviceStatus, FmsDeviceSummary, FmsInventoryMissingField, FmsPlatform } from '@/api/fms/types';
 import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
 import { themeColors } from '@/theme';
+import { formatEpochSeconds } from '@/utils/format';
 import { DeviceTypeFilter } from './DeviceTypeFilter';
-import { formatFirmwareDate, formatFirmwarePlatform } from './firmwareFormat';
+import { formatFirmwarePlatform } from './firmwareFormat';
 import { UploadFirmwareModal } from './UploadFirmwareModal';
 
 const PAGE_SIZE = 25;
@@ -103,6 +104,7 @@ export const InventoryHealthTab = () => {
           onChange={(status) => updateFilters({ status })}
         />
         <DeviceTypeFilter
+          allowExactValue
           deviceTypes={mergedCatalog?.deviceTypes ?? EMPTY_DEVICE_TYPES}
           value={filters.deviceType ?? ''}
           onChange={(deviceType) => updateFilters({ deviceType: deviceType || undefined })}
@@ -178,7 +180,7 @@ export const InventoryHealthTab = () => {
                 <Table.Cell>{formatFirmwarePlatform(device.platform)}</Table.Cell>
                 <Table.Cell>{device.currFirmwareVersion || '—'}</Table.Cell>
                 <Table.Cell>{STATUS_LABELS[device.status]}</Table.Cell>
-                <Table.Cell>{formatFirmwareDate(device.lastUpdate, true)}</Table.Cell>
+                <Table.Cell>{formatEpochSeconds(device.lastUpdate, true)}</Table.Cell>
                 <Table.Cell>
                   {device.missingFields.length ? (
                     <HStack gap={1} wrap="wrap">

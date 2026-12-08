@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AxiosError } from 'axios';
-import { QueryClient, QueryObserver } from '@tanstack/query-core';
+import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/query-core';
 import { createApiLoader } from './load-api-module.mjs';
 
 function loadFms(flavor, respond, queryHooks) {
@@ -23,28 +23,58 @@ function loadFms(flavor, respond, queryHooks) {
   return load;
 }
 
-test('catalog pages normalize hardware categories and use backend pagination when supplied', async () => {
-  const firmware = { id: 'one', deviceType: 'edgecore_eap101', deviceClass: 'AP', revision: '1.0', uri: '/one.bin' };
-  for (const flavor of ['owfms', 'mango-fms']) {
-    const load = loadFms(flavor, ({ method, url, params }) => {
-      assert.equal(method, 'get');
+test('mango catalog pages use backend filters, flags, and pagination', async () => {
+  const firmware = {
+    id: 'one', deviceType: 'edgecore_eap101', deviceClass: 'AP', revision: '1.0', uri: '/one.bin', isRC: true,
+  };
+  const load = loadFms('mango-fms', ({ method, url, params }) => {
+    assert.equal(method, 'get');
+    assert.equal(url, 'firmwares');
+    assert.deepEqual(params, { deviceType: 'edgecore_eap101', rcOnly: true, limit: 1, offset: 2 });
+    return { data: { firmwares: [firmware], total: 3, limit: 1, offset: 2, hasMore: false } };
+  });
+  const { getFirmwaresPage } = load('fms/catalog');
+  const page = await getFirmwaresPage({ deviceType: 'edgecore_eap101', rcOnly: true, limit: 1, offset: 2 });
+  assert.equal(page.items[0].platform, 'ap');
+  assert.equal(page.items[0].deviceType, 'edgecore_eap101');
+  assert.equal(page.items[0].deviceClass, undefined);
+  assert.equal(page.items[0].isRC, true);
+  assert.deepEqual([page.offset, page.limit, page.total, page.hasMore], [2, 1, 3, false]);
+});
+
+test('legacy RC-only catalog pages skip stable rows and use a candidate lookahead', async () => {
+  const deviceType = 'edgecore_eap101';
+  const firmwares = [
+    'OpenWrt / TIP-v1 / unexpected', 'OpenWrt / tip-v2',
+    'OpenWrt /  TIP-v3 ', 'OpenWrt / TIP-v4',
+    'TIP-v5', 'OpenWrt / TIP-v6',
+    'OpenWrt / TIP-v7', 'OpenWrt / stable',
+  ].map((revision, i) => ({ id: String(i + 1), deviceType, deviceClass: 'AP', revision }));
+  for (const filter of [undefined, deviceType]) {
+    const offsets = [];
+    const load = loadFms('owfms', ({ url, params }) => {
       assert.equal(url, 'firmwares');
-      assert.deepEqual(params, { deviceType: 'edgecore_eap101', rcOnly: true, limit: 1, offset: 2 });
-      return {
-        data: flavor === 'owfms'
-          ? { firmwares: [firmware] }
-          : { firmwares: [{ ...firmware, isRC: true }], total: 3, limit: 1, offset: 2, hasMore: false },
-      };
+      const { offset, limit } = params;
+      assert.equal(params.rcOnly, undefined);
+      assert.equal(params.deviceType, filter);
+      offsets.push(offset);
+      const items = firmwares.slice(offset, offset + limit);
+      if (!items.length && filter) return { status: 404 };
+      return { data: { firmwares: items } };
     });
     const { getFirmwaresPage } = load('fms/catalog');
-    const page = await getFirmwaresPage({ deviceType: 'edgecore_eap101', rcOnly: true, limit: 1, offset: 2 });
-    assert.equal(page.items[0].platform, 'ap');
-    assert.equal(page.items[0].deviceType, 'edgecore_eap101');
-    assert.equal(page.items[0].deviceClass, undefined);
-    assert.equal(page.items[0].isRC, flavor === 'mango-fms' ? true : undefined);
-    assert.equal(page.total, flavor === 'mango-fms' ? 3 : undefined);
-    assert.equal(page.hasMore, flavor === 'owfms');
-    assert.deepEqual([page.offset, page.limit], [2, 1]);
+    const first = await getFirmwaresPage({ deviceType: filter, rcOnly: true, limit: 2 });
+    assert.deepEqual(first.items.map(({ id, isRC }) => [id, isRC]), [['3', true], ['4', true]]);
+    assert.deepEqual([first.offset, first.limit, first.total, first.hasMore], [0, 2, undefined, true]);
+    assert.ok(offsets.length > 1, 'the first source page has no candidates');
+
+    const last = await getFirmwaresPage({ deviceType: filter, rcOnly: true, limit: 2, offset: 2 });
+    assert.deepEqual(last.items.map(({ id, platform }) => [id, platform]), [['6', 'ap'], ['7', 'ap']]);
+    assert.deepEqual([last.offset, last.limit, last.hasMore], [2, 2, false]);
+
+    const unfiltered = await getFirmwaresPage({ deviceType: filter, limit: 2, offset: 2 });
+    assert.deepEqual(unfiltered.items.map(({ isRC }) => isRC), [true, true]);
+    assert.equal(unfiltered.hasMore, true);
   }
 });
 
@@ -231,6 +261,69 @@ test('metadata edits replace description and notes, while S3 sync sends the lega
   ]);
 });
 
+test('an accepted S3 sync refreshes the catalog only after the legacy update timestamp changes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  const calls = [];
+  let complete = false;
+  let observeCompletion;
+  let mutation;
+  const polling = [];
+  const load = loadFms('owfms', ({ method, url }) => {
+    calls.push([method, url]);
+    if (url === 'firmwares?updateTimeOnly=true') {
+      polling.shift()?.();
+      return { data: { lastUpdateTime: complete ? 1735000001 : 1735000000 } };
+    }
+    return { data: {} };
+  }, {
+    useQueryClient: () => client,
+    useMutation: (options) => {
+      mutation ??= new MutationObserver(client, options);
+      return mutation.getCurrentResult();
+    },
+    useQuery: (options) => {
+      observeCompletion ??= new QueryObserver(client, options);
+      observeCompletion.setOptions(options);
+      return observeCompletion.getCurrentResult();
+    },
+  });
+  const key = ['available-firmware', 'page'];
+  client.setQueryData(key, { items: [] });
+  t.after(() => client.clear());
+
+  const { useSyncS3Catalog } = load('fms/catalog');
+  useSyncS3Catalog();
+  await mutation.mutate();
+  const accepted = useSyncS3Catalog();
+  assert.equal(accepted.isSuccess, true);
+  assert.equal(accepted.catalogUpdated, undefined);
+  assert.deepEqual(calls, [
+    ['get', 'firmwares?updateTimeOnly=true'],
+    ['put', 'firmwares?update=true'],
+  ]);
+  assert.equal(client.getQueryState(key).isInvalidated, false);
+
+  const unsubscribe = observeCompletion.subscribe(() => {});
+  try {
+    const firstPoll = new Promise((resolve) => polling.push(resolve));
+    t.mock.timers.tick(2_000);
+    await firstPoll;
+    await new Promise(setImmediate);
+    assert.equal(client.getQueryState(key).isInvalidated, false);
+
+    complete = true;
+    const secondPoll = new Promise((resolve) => polling.push(resolve));
+    t.mock.timers.tick(2_000);
+    await secondPoll;
+    await observeCompletion.refetch({ cancelRefetch: false });
+    assert.equal(useSyncS3Catalog().catalogUpdated, true);
+    assert.equal(client.getQueryState(key).isInvalidated, true);
+  } finally {
+    unsubscribe();
+  }
+});
+
 test('firmware upgrade dispatch uses MDU and preserves the gateway command body', async () => {
   const load = loadFms('mango-fms', () => assert.fail('Do not send upgrades to FMS'));
   const { axiosMdu } = load('client');
@@ -341,7 +434,7 @@ test('legacy device information and connection preserve revisions and timestamps
       return { data: {
         serialNumber, currentFirmware: '1.0', currentFirmwareDate: 1735000000,
         latestFirmware: '1.1', latestFirmwareDate: 1736000000, latestFirmwareAvailable: true,
-        latestFirmwareURI: '/latest.bin', history: { history },
+        latestFirmwareURI: '/latest.bin', history: { deviceTypes: history },
       } };
     }
     assert.equal(url, `connectedDevice/${serialNumber}`);

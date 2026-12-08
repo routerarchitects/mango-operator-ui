@@ -5,23 +5,25 @@ import { themeColors } from '@/theme';
 
 interface DeviceTypeFilterProps {
   deviceTypes: string[];
+  allowExactValue?: boolean;
   missingDeviceTypes?: ReadonlySet<string>;
   value: string;
   onChange: (value: string) => void;
 }
 
 export const DeviceTypeFilter = ({
-  deviceTypes, missingDeviceTypes, value, onChange,
+  deviceTypes, allowExactValue, missingDeviceTypes, value, onChange,
 }: DeviceTypeFilterProps) => {
   const [search, setSearch] = useState<string | null>(null);
+  const exactValue = search?.trim() ?? value;
+  const customType = allowExactValue && exactValue && !deviceTypes.includes(exactValue) ? exactValue : undefined;
   const collection = useMemo(() => {
     const query = search?.trim().toLowerCase() ?? '';
-    return createListCollection({
-      items: deviceTypes
-        .filter((type) => type.toLowerCase().includes(query))
-        .sort((a, b) => a.localeCompare(b)),
-    });
-  }, [deviceTypes, search]);
+    const matches = deviceTypes
+      .filter((type) => type.toLowerCase().includes(query))
+      .sort((a, b) => a.localeCompare(b));
+    return createListCollection({ items: customType ? [customType, ...matches] : matches });
+  }, [deviceTypes, search, customType]);
 
   return (
     <Combobox.Root
@@ -29,6 +31,7 @@ export const DeviceTypeFilter = ({
       value={value ? [value] : []}
       inputValue={search ?? value}
       openOnClick
+      inputBehavior={allowExactValue ? 'autohighlight' : undefined}
       onInputValueChange={({ inputValue, reason }) => {
         if (reason === 'input-change') setSearch(inputValue);
       }}
@@ -63,7 +66,9 @@ export const DeviceTypeFilter = ({
             <Combobox.Empty>No matching device types.</Combobox.Empty>
             {collection.items.map((type) => (
               <Combobox.Item key={type} item={type} gap={2}>
-                <Combobox.ItemText flex="1">{type}</Combobox.ItemText>
+                <Combobox.ItemText flex="1">
+                  {type === customType ? `Use “${type}”` : type}
+                </Combobox.ItemText>
                 {missingDeviceTypes?.has(type) && <MissingFirmwareBadge />}
                 <Combobox.ItemIndicator />
               </Combobox.Item>
