@@ -5,7 +5,7 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const moduleSources = new Map();
 
-export const createApiLoader = ({ runtimeEnv, buildEnv, console = globalThis.console } = {}) => {
+export const createApiLoader = ({ runtimeEnv, buildEnv, console = globalThis.console, moduleOverrides = {} } = {}) => {
   const modules = new Map();
   const load = (url) => {
     if (modules.has(url.href)) return modules.get(url.href);
@@ -24,7 +24,7 @@ export const createApiLoader = ({ runtimeEnv, buildEnv, console = globalThis.con
 
     const exports = {};
     const requireModule = (name) =>
-      name.startsWith('.') ? load(new URL(`${name}.ts`, url)) : require(name);
+      moduleOverrides[name] ?? (name.startsWith('.') ? load(new URL(`${name}.ts`, url)) : require(name));
     modules.set(url.href, exports);
     new Function('exports', 'require', 'window', 'buildEnv', 'console', moduleSources.get(url.href))(
       exports,

@@ -5,50 +5,28 @@ import ts from 'typescript';
 import { QueryClient, QueryObserver, environmentManager } from '@tanstack/query-core';
 import { createApiLoader } from './load-api-module.mjs';
 
-const devicesApiSource = fs.readFileSync(new URL('../src/api/devices.ts', import.meta.url), 'utf8');
-
 const loadFirmwareCatalogModule = ({
   axiosFms,
   queryClient,
-  useQueryImpl,
-  useMutationImpl,
+  useQueryImpl = (options) => options,
+  useMutationImpl = (options) => options,
   flavor = 'mango-fms',
 }) => {
-  const start = devicesApiSource.indexOf('export const FIRMWARE_CATALOG_STALE_TIME_MS');
-  const end = devicesApiSource.indexOf('export interface DeviceCommandAuthRequest');
-  assert.notEqual(start, -1, 'FIRMWARE_CATALOG_STALE_TIME_MS must be exported from src/api/devices.ts');
-  assert.notEqual(end, -1, 'DeviceCommandAuthRequest marker must exist in src/api/devices.ts');
-
-  const slice = devicesApiSource.slice(start, end);
-  const compiled = ts.transpileModule(slice, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2023,
-      esModuleInterop: true,
+  const load = createApiLoader({
+    runtimeEnv: {
+      VITE_FMS_FLAVOR: flavor,
+      VITE_UCENTRALFMS_URL: 'https://fms.example.test',
     },
-  }).outputText;
-
-  const exports = {};
-  const fn = new Function(
-    'exports',
-    'axiosFms',
-    'useQueryClient',
-    'useQuery',
-    'useMutation',
-    'useMemo',
-    'getFmsCapabilities',
-    compiled
-  );
-  fn(
-    exports,
-    axiosFms,
-    () => queryClient,
-    useQueryImpl ?? ((opts) => opts),
-    useMutationImpl ?? ((opts) => opts),
-    (factory) => factory(),
-    createApiLoader({ runtimeEnv: { VITE_FMS_FLAVOR: flavor } })('fms/capabilities').getFmsCapabilities
-  );
-  return exports;
+    moduleOverrides: {
+      '@tanstack/react-query': {
+        useQueryClient: () => queryClient,
+        useQuery: useQueryImpl,
+        useMutation: useMutationImpl,
+      },
+    },
+  });
+  Object.assign(load('client').axiosFms, axiosFms);
+  return load('fms/catalog');
 };
 
 const loadMissingFirmwareBadge = () => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { axiosProv, axiosGw, axiosMdu, axiosFms, getMduBaseUrl } from './client';
-import { getFmsCapabilities } from './fms/capabilities';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl } from './client';
+import { dispatchDeviceFirmwareUpgrade } from './fms/devices';
+import { normalizeSerial } from './serial';
 import type {
   InventoryTagApiResponse,
   GatewayDeviceApiResponse,
@@ -24,10 +25,8 @@ import type {
 } from '@/types/device';
 import { normalizePlatformDeviceType } from '@/types/device';
 
-// Helper: Normalize serial numbers/MACs to lowercase alphanumeric string
-export const normalizeSerial = (serial: string): string => {
-  return serial.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-};
+
+export { normalizeSerial } from './serial';
 
 /**
  * Normalizes and formats MAC with colons for display: e.g. "60:cf:84:f2:22:90"
@@ -1232,24 +1231,7 @@ export const addDeviceNote = async (
 export const useUpgradeFirmware = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      serialNumber,
-      uri,
-      keepRedirector = true,
-    }: {
-      serialNumber: string;
-      uri: string;
-      keepRedirector?: boolean;
-    }) => {
-      const clean = normalizeSerial(serialNumber);
-      const { data } = await axiosMdu.post(`devices/${clean}/upgrade`, {
-        serialNumber: clean,
-        when: 0,
-        keepRedirector,
-        uri,
-      });
-      return data;
-    },
+    mutationFn: dispatchDeviceFirmwareUpgrade,
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['device-commands', variables.serialNumber] });
     },
@@ -1385,202 +1367,25 @@ export const useStartTelemetry = () => {
   });
 };
 
-export const FIRMWARE_CATALOG_STALE_TIME_MS = 30_000;
-
-const FIRMWARE_DEVICE_CATALOG_KEY = ['firmware-device-catalog'] as const;
-const AVAILABLE_FIRMWARE_KEY = ['available-firmware'] as const;
-
-export interface MergedDeviceTypeCatalog {
-  deviceClasses: string[];
-  deviceTypes: string[];
-  deviceTypesByClass: Record<string, string[]>;
-  missingDeviceTypes: Set<string>;
-}
-
-export interface DeviceTypeSetPayload {
-  deviceTypes?: string[];
-  deviceClasses?: string[];
-  deviceTypesByClass?: Record<string, string[]>;
-}
-
-export interface DeviceTypeInfoResponse extends DeviceTypeSetPayload {
-  missingDeviceSet?: DeviceTypeSetPayload;
-}
-
-const isStringArray = (val: unknown): val is string[] =>
-  Array.isArray(val) && val.every((item) => typeof item === 'string');
-
-const isValidDeviceSetPayload = (data: unknown): data is DeviceTypeSetPayload =>
-  !!data &&
-  typeof data === 'object' &&
-  !Array.isArray(data) &&
-  isStringArray((data as DeviceTypeSetPayload).deviceTypes) &&
-  isStringArray((data as DeviceTypeSetPayload).deviceClasses) &&
-  !!(data as DeviceTypeSetPayload).deviceTypesByClass &&
-  typeof (data as DeviceTypeSetPayload).deviceTypesByClass === 'object' &&
-  !Array.isArray((data as DeviceTypeSetPayload).deviceTypesByClass) &&
-  Object.values((data as DeviceTypeSetPayload).deviceTypesByClass!).every(isStringArray);
-
-export const mergeDeviceTypeCatalogs = (
-  deviceSetInfo?: DeviceTypeSetPayload | null,
-  missingDeviceSetInfo?: DeviceTypeSetPayload | null
-): MergedDeviceTypeCatalog => {
-  const deviceClasses = Array.from(
-    new Set([...(deviceSetInfo?.deviceClasses || []), ...(missingDeviceSetInfo?.deviceClasses || [])])
-  );
-
-  const deviceTypesByClass: Record<string, string[]> = {};
-  const allClasses = new Set([
-    ...Object.keys(deviceSetInfo?.deviceTypesByClass || {}),
-    ...Object.keys(missingDeviceSetInfo?.deviceTypesByClass || {}),
-  ]);
-  for (const cls of allClasses) {
-    deviceTypesByClass[cls] = Array.from(
-      new Set([
-        ...(deviceSetInfo?.deviceTypesByClass?.[cls] || []),
-        ...(missingDeviceSetInfo?.deviceTypesByClass?.[cls] || []),
-      ])
-    );
-  }
-
-  const availableTypes = new Set<string>(deviceSetInfo?.deviceTypes || []);
-  for (const types of Object.values(deviceSetInfo?.deviceTypesByClass || {})) {
-    for (const t of types || []) availableTypes.add(t);
-  }
-
-  const missingDeviceTypes = new Set<string>();
-  for (const t of missingDeviceSetInfo?.deviceTypes || []) {
-    if (!availableTypes.has(t)) missingDeviceTypes.add(t);
-  }
-  for (const types of Object.values(missingDeviceSetInfo?.deviceTypesByClass || {})) {
-    for (const t of types || []) {
-      if (!availableTypes.has(t)) missingDeviceTypes.add(t);
-    }
-  }
-
-  return {
-    deviceClasses,
-    deviceTypes: Array.from(new Set([...availableTypes, ...missingDeviceTypes])),
-    deviceTypesByClass,
-    missingDeviceTypes,
-  };
-};
-
-const getUnifiedDeviceTypeCatalog = async (
-  signal: AbortSignal
-): Promise<MergedDeviceTypeCatalog> => {
-  const { data } = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true', {
-    signal,
-  });
-  const missingDeviceSet = getFmsCapabilities().supportsMissingDeviceSet ? data?.missingDeviceSet : undefined;
-  if (!isValidDeviceSetPayload(data) ||
-      (missingDeviceSet !== undefined && !isValidDeviceSetPayload(missingDeviceSet))) {
-    throw new Error('FMS returned an invalid hardware catalog.');
-  }
-  return mergeDeviceTypeCatalogs(data, missingDeviceSet);
-};
-
-export const useMergedDeviceTypeCatalog = (enabled = true) => {
-  const { data, isPending, isFetching, isError, refetch } = useQuery({
-    queryKey: FIRMWARE_DEVICE_CATALOG_KEY,
-    queryFn: ({ signal }) => getUnifiedDeviceTypeCatalog(signal),
-    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
-    refetchInterval: FIRMWARE_CATALOG_STALE_TIME_MS,
-    enabled,
-  });
-
-  return {
-    mergedCatalog: enabled ? data : undefined,
-    isLoading: enabled && isPending,
-    failures: isError ? ['device-type catalog'] : [],
-    isFetching,
-    refetch: () => refetch({ cancelRefetch: false }),
-  };
-};
-
-export const invalidateFirmwareCatalogQueries = (
-  client: Pick<QueryClient, 'cancelQueries' | 'invalidateQueries'>
-): void => {
-  // A firmware mutation needs a new catalog snapshot even if a pre-mutation refresh is in flight.
-  void client.cancelQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
-  void client.invalidateQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
-  void client.invalidateQueries({ queryKey: AVAILABLE_FIRMWARE_KEY });
-};
-
-export const uploadFirmware = async (payload: Record<string, unknown> | FormData): Promise<unknown> => {
-  const res = await axiosFms.post('firmware', payload);
-  return res.data;
-};
-
-export const useUploadFirmware = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: uploadFirmware,
-    onSuccess: () => {
-      invalidateFirmwareCatalogQueries(queryClient);
-    },
-  });
-};
-
-export const deleteFirmware = async (firmwareId: string): Promise<unknown> => {
-  const clean = firmwareId.trim();
-  const res = await axiosFms.delete(`firmware/${encodeURIComponent(clean)}`);
-  return res.data;
-};
-
-export const useDeleteFirmware = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: deleteFirmware,
-    onSuccess: () => {
-      invalidateFirmwareCatalogQueries(queryClient);
-    },
-  });
-};
-
-export interface FmsFirmwareItem {
-  id?: string;
-  deviceType?: string;
-  revision?: string;
-  uri?: string;
-  imageDate?: number | string;
-  size?: number;
-  digest?: string;
-}
-
-export interface FmsFirmwaresResponse {
-  firmwares?: FmsFirmwareItem[];
-}
-
-export const getAvailableFirmwares = async (deviceType: string): Promise<FmsFirmwareItem[]> => {
-  const clean = deviceType?.trim();
-  if (!clean) return [];
-
-  const limit = 500;
-  let offset = 0;
-  const firmwares: FmsFirmwareItem[] = [];
-  let batch: FmsFirmwareItem[];
-
-  do {
-    const res = await axiosFms.get<FmsFirmwaresResponse>(
-      `firmwares?deviceType=${encodeURIComponent(clean)}&limit=${limit}&offset=${offset}`
-    );
-    batch = res.data?.firmwares || [];
-    firmwares.push(...batch);
-    offset += limit;
-  } while (batch.length === limit);
-
-  return firmwares;
-};
-
-export const useGetAvailableFirmware = (deviceType?: string) => {
-  const clean = (deviceType || '').trim();
-  return useQuery({
-    queryKey: [...AVAILABLE_FIRMWARE_KEY, clean],
-    queryFn: () => getAvailableFirmwares(clean),
-    enabled: Boolean(clean),
-  });
-};
+export {
+  FIRMWARE_CATALOG_STALE_TIME_MS,
+  deleteFirmware,
+  getAvailableFirmwares,
+  invalidateFirmwareCatalogQueries,
+  mergeDeviceTypeCatalogs,
+  uploadFirmware,
+  useDeleteFirmware,
+  useGetAvailableFirmware,
+  useMergedDeviceTypeCatalog,
+  useUploadFirmware,
+} from './fms/catalog';
+export type {
+  DeviceTypeInfoResponse,
+  DeviceTypeSetPayload,
+  FmsFirmwareItem,
+  FmsFirmwaresResponse,
+  MergedDeviceTypeCatalog,
+} from './fms/catalog';
 
 export interface DeviceCommandAuthRequest {
   serialNumber: string;
