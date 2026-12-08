@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createRequire } from 'node:module';
+import { AxiosError } from 'axios';
+import { createSourceLoader } from './load-api-module.mjs';
+
+const require = createRequire(import.meta.url);
+const { ChakraProvider } = require('@chakra-ui/react');
+const { MemoryRouter } = require('react-router-dom');
+const { QueryClient, QueryClientProvider } = require('@tanstack/react-query');
+
+const components = 'pages/Devices/components';
+
+function setup(t, flavor, { fms, mdu, configured = true }) {
+  for (const key of ['sessionStorage', 'localStorage']) {
+    if (typeof globalThis[key] !== 'undefined') continue;
+    globalThis[key] = { getItem: () => null };
+    t.after(() => { delete globalThis[key]; });
+  }
+  const load = createSourceLoader({ runtimeEnv: {
+    VITE_FMS_FLAVOR: flavor,
+    VITE_UCENTRALFMS_URL: configured ? 'https://fms.example.test' : undefined,
+    VITE_MANGO_MDU_URL: 'https://mdu.example.test',
+  } });
+  const { axiosFms, axiosMdu } = load('api/client');
+  const attach = (client, respond, service) => {
+    client.defaults.headers.common.Authorization = 'Bearer test-token';
+    client.defaults.adapter = async (config) => {
+      assert.ok(respond, `Unexpected request to ${service}: ${config.url}`);
+      const { status = 200, data } = respond(config);
+      const response = { status, data, headers: {}, config };
+      if (status >= 400) throw new AxiosError(`Status ${status}`, undefined, config, undefined, response);
+      return response;
+    };
+  };
+  attach(axiosFms, fms, 'FMS');
+  attach(axiosMdu, mdu, 'MDU');
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, gcTime: Infinity } } });
+  t.after(() => client.clear());
+  const { system } = load('theme');
+  const render = (Component, props) => renderToStaticMarkup(
+    h(QueryClientProvider, { client }, h(ChakraProvider, { value: system }, h(MemoryRouter, null, h(Component, props)))),
+  );
+  // Server rendering discovers the real component queries. Resolve them through
+  // Axios before rendering a second time to observe the loaded UI.
+  const loadQueries = async () => {
+    await Promise.allSettled(client.getQueryCache().getAll()
+      .filter((query) => query.state.status === 'pending' && query.options.enabled !== false)
+      .map((query) => query.fetch()));
+  };
+  return { client, load, loadQueries, render };
+}
+
+const serials = Array.from({ length: 105 }, (_, i) => i.toString(16).padStart(12, '0'));
+const fleetPage = (first, last) => ({
+  data: {
+    devices: serials.slice(first, last).map((serialNumber) => ({ serialNumber, deviceType: 'edgecore_eap101' })),
+    totalCount: serials.length,
+    totalPages: 11,
+  },
+});
+
+for (const flavor of ['mango-fms', 'owfms']) {
+  test(`${flavor} fleet renders known and unknown firmware ages with one request for the visible page`, async (t) => {
+    const selections = [];
+    const { load, loadQueries, render } = setup(t, flavor, {
+      mdu: ({ params }) => {
+        assert.equal(params.pageIndex, 0);
+        assert.equal(params.pageSize, 10);
+        return fleetPage(0, 10);
+      },
+      fms: ({ url, params }) => {
+        assert.equal(url, 'firmwareAge');
+        const selection = params.select.split(',');
+        selections.push(selection);
+        const [latest, outdated, unknown] = selection;
+        return { data: { ages: [
+          { serialNumber: latest, age: 0, latest: true, ...(flavor === 'mango-fms' && { ageKnown: true }) },
+          { serialNumber: outdated, age: 86_400, latest: false, revision: 'v3.0', ...(flavor === 'mango-fms' && { ageKnown: true }) },
+          { serialNumber: unknown, ...(flavor === 'mango-fms' && { age: 0, latest: false, ageKnown: false }) },
+        ] } };
+      },
+    });
+    const { DeviceFleetTable } = load(`${components}/DeviceFleetTable`);
+    render(DeviceFleetTable);
+    await loadQueries();
+    render(DeviceFleetTable);
+    await loadQueries();
+    const page = render(DeviceFleetTable);
+    assert.ok(page.includes('>Firmware Age<'), 'Shows a Firmware Age column');
+    assert.ok(page.includes('>Latest<'), 'Shows the Latest badge');
+    assert.ok(/title="Latest revision: v3\.0"[^>]*>Outdated \(1d\)</.test(page), 'Shows the age and latest revision');
+    const unknownRow = page.split(`>${serials[2]}<`)[1]?.split(`>${serials[3]}<`)[0];
+    assert.ok(unknownRow?.includes('>Unknown<'), 'Shows an Unknown badge for the missing comparison');
+    assert.deepEqual(selections, [serials.slice(0, 10)]);
+    assert.ok(selections.every((selection) => selection.length <= 200));
+  });
+}
+
+test('workspace Firmware shows an empty history and keeps the upgrade action available on mango-fms 404s', async (t) => {
+  const serialNumber = serials[1];
+  const requests = [];
+  const { load, loadQueries, render } = setup(t, 'mango-fms', {
+    fms: ({ url, params }) => {
+      requests.push(url);
+      if (url === 'firmwareAge') {
+        assert.deepEqual(params, { select: serialNumber });
+        return { data: { ages: [{ serialNumber, age: 3600, latest: false, ageKnown: true, revision: 'v3.1' }] } };
+      }
+      if (url.startsWith('revisionHistory/')) assert.deepEqual(params, { limit: 25, offset: 0 });
+      return { status: 404 };
+    },
+  });
+  const { DeviceFirmwareTab } = load(`${components}/DeviceWorkspace/tabs/FirmwareTab`);
+  const props = { device: { serialNumber, firmware: 'v3.0' } };
+  render(DeviceFirmwareTab, props);
+  await loadQueries();
+  const page = render(DeviceFirmwareTab, props);
+  assert.ok(page.includes('No firmware transitions recorded'));
+  assert.ok(page.includes('Not yet supported by this FMS backend'));
+  assert.ok(page.includes('>Upgrade Firmware<'));
+  assert.ok(page.includes('>v3.0<'));
+  assert.ok(page.includes('>v3.1<'));
+  assert.ok(page.includes('>Outdated (1h)<'));
+  assert.deepEqual(requests.sort(), [
+    `connectedDevice/${serialNumber}`,
+    `deviceInformation/${serialNumber}`,
+    'firmwareAge',
+    `revisionHistory/${serialNumber}`,
+  ]);
+});
+
+test('workspace revision history reports a bootstrap delay and renders transitions after recovery', async (t) => {
+  const serialNumber = serials[1];
+  let ready = false;
+  const { client, load, loadQueries, render } = setup(t, 'mango-fms', {
+    fms: ({ url }) => {
+      if (url === 'firmwareAge') return { data: { ages: [] } };
+      if (url !== `revisionHistory/${serialNumber}`) return { status: 404 };
+      if (!ready) return { status: 503 };
+      return { data: {
+        history: [{
+          id: 'transition', upgraded: 1735000000, fromRelease: 'v3.0',
+          toRelease: 'v3.1', commandUUID: 'upgrade-command', revisionId: 'latest-build',
+        }],
+        total: 30, offset: 0, limit: 25, hasMore: true,
+      } };
+    },
+  });
+  const { DeviceFirmwareTab } = load(`${components}/DeviceWorkspace/tabs/FirmwareTab`);
+  const props = { device: { serialNumber } };
+  render(DeviceFirmwareTab, props);
+  await loadQueries();
+  assert.ok(render(DeviceFirmwareTab, props).includes('Retrying automatically'));
+
+  const history = client.getQueryCache().getAll().find((query) => query.options.refetchInterval?.(query) === 5_000);
+  assert.ok(history, 'React Query polls the bootstrap-pending request');
+  ready = true;
+  await history.fetch();
+  const page = render(DeviceFirmwareTab, props);
+  assert.ok(!page.includes('Retrying automatically'));
+  assert.ok(page.includes('>upgrade-command<'));
+  assert.ok(page.includes('>latest-build<'));
+  assert.ok(page.includes('>Next<'));
+  assert.equal(history.options.refetchInterval(history), false);
+});
+
+test('device firmware views stay usable without a configured FMS endpoint', async (t) => {
+  let requests = 0;
+  const { load, loadQueries, render } = setup(t, 'owfms', {
+    configured: false,
+    fms: () => { requests++; return { data: {} }; },
+  });
+  const { DeviceFirmwareTab } = load(`${components}/DeviceWorkspace/tabs/FirmwareTab`);
+  const { DeviceFirmwareUpgradeModal } = load(`${components}/DeviceWorkspace/modals/DeviceFirmwareUpgradeModal`);
+  const device = { serialNumber: serials[1], deviceType: 'edgecore_eap101' };
+  const unavailable = 'Firmware Management Service endpoint is not configured.';
+  assert.ok(render(DeviceFirmwareTab, { device }).includes(unavailable));
+  assert.ok(render(DeviceFirmwareUpgradeModal, { device, isOpen: true, onClose() {} }).includes(unavailable));
+  await loadQueries();
+  assert.equal(requests, 0);
+});
