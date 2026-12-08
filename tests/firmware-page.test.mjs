@@ -17,8 +17,12 @@ after(() => server.close());
 globalThis.window = { _env_: { VITE_FMS_FLAVOR: 'owfms' } };
 const { default: theme } = await server.ssrLoadModule('/src/theme/index.ts');
 
-const renderFirmwarePage = async (url) => {
+const renderFirmwarePage = async (url, firmwares = []) => {
   const queryClient = new QueryClient();
+  queryClient.setQueryData(
+    ['available-firmware', 'page', { limit: 25, offset: 0 }],
+    { items: firmwares, hasMore: false, total: firmwares.length },
+  );
   const { FirmwarePage } = await server.ssrLoadModule('/src/pages/Firmware/FirmwarePage.tsx');
   return renderToStaticMarkup(
     createElement(ChakraProvider, { value: theme },
@@ -57,17 +61,22 @@ test('Catalog exposes the legacy sync action and keeps catalog filters in both f
   const { applyDiscoveredEndpoints } = await server.ssrLoadModule('/src/api/endpoints.ts');
   applyDiscoveredEndpoints([{ type: 'owfms', uri: 'https://fms.example' }]);
 
+  const firmwares = [{ id: 'firmware-1', deviceType: 'fixture_ap', revision: 'fixture-r1', platform: 'ap' }];
   window._env_.VITE_FMS_FLAVOR = 'owfms';
-  const legacy = await renderFirmwarePage('/firmware');
+  const legacy = await renderFirmwarePage('/firmware', firmwares);
   assert.match(legacy, /Read-only catalog \(S3-managed\)/);
   assert.match(legacy, /Sync S3 Catalog/);
   assert.match(legacy, /Release Candidates Only/);
   assert.match(legacy, /Search device types/);
-  assert.doesNotMatch(legacy, /Upload Firmware|>Edit<|>Delete</);
+  assert.match(legacy, /fixture-r1/);
+  assert.doesNotMatch(legacy, /Upload Firmware|Edit Metadata|Delete Firmware/);
 
   window._env_.VITE_FMS_FLAVOR = 'mango-fms';
-  const mango = await renderFirmwarePage('/firmware?tab=catalog');
+  const mango = await renderFirmwarePage('/firmware?tab=catalog', firmwares);
   assert.doesNotMatch(mango, /Read-only catalog|Sync S3 Catalog/);
+  assert.match(mango, /<button[^>]*>Upload Firmware<\/button>/);
+  assert.match(mango, /<button[^>]*aria-label="Edit Metadata for fixture_ap fixture-r1"/);
+  assert.match(mango, /<button[^>]*aria-label="Delete Firmware for fixture_ap fixture-r1"/);
   assert.match(mango, /Release Candidates Only/);
   assert.match(mango, /Search device types/);
 });

@@ -1,14 +1,19 @@
+import { useState } from 'react';
 import { Badge, Box, Button, Flex, HStack, NativeSelect, Switch, Table, Text } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import { useGetFirmwaresPage, useMergedDeviceTypeCatalog, useSyncS3Catalog } from '@/api/fms/catalog';
 import type { FmsCapabilities } from '@/api/fms/capabilities';
+import type { FirmwareItem } from '@/api/fms/types';
 import { Icon } from '@/components/icons/Icon';
 import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
 import { formatBytes } from '@/pages/Devices/components/DeviceFleetTable/deviceTableHelpers';
 import { useFirmwareUiStore } from '@/stores/firmwareUiStore';
 import { themeColors } from '@/theme';
+import { DeleteFirmwareModal } from './DeleteFirmwareModal';
+import { EditFirmwareMetadataModal } from './EditFirmwareMetadataModal';
 import { DeviceTypeFilter } from './DeviceTypeFilter';
 import { FirmwareDetailsDialog } from './FirmwareDetailsDialog';
+import { UploadFirmwareModal } from './UploadFirmwareModal';
 import { formatFirmwareDate, formatFirmwarePlatform } from './firmwareFormat';
 
 const EMPTY_DEVICE_TYPES: string[] = [];
@@ -19,6 +24,9 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
     deviceType, rcOnly, pageSize, pageIndex, selectedFirmwareId,
     setDeviceType, setRcOnly, setPageSize, setPageIndex, selectFirmware,
   } = useFirmwareUiStore();
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string>();
+  const [deletingFirmware, setDeletingFirmware] = useState<FirmwareItem>();
   const hardwareCatalog = useMergedDeviceTypeCatalog();
   const { mergedCatalog } = hardwareCatalog;
   const page = useGetFirmwaresPage({
@@ -52,6 +60,9 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
             <Switch.Label>Release Candidates Only</Switch.Label>
           </Switch.Root>
         </HStack>
+        {capabilities.canUploadFirmware && (
+          <Button size="sm" onClick={() => setUploadOpen(true)}>Upload Firmware</Button>
+        )}
         {capabilities.canSyncS3Catalog && (
           <HStack gap={3} wrap="wrap">
             <Badge variant="subtle">Read-only catalog (S3-managed)</Badge>
@@ -115,6 +126,27 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
                     >
                       View Details
                     </Button>
+                    {capabilities.canEditFirmware && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={`Edit Metadata for ${item.deviceType} ${item.revision}`}
+                        onClick={() => setEditingId(item.id)}
+                      >
+                        Edit Metadata
+                      </Button>
+                    )}
+                    {capabilities.canDeleteFirmware && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        colorPalette="red"
+                        aria-label={`Delete Firmware for ${item.deviceType} ${item.revision}`}
+                        onClick={() => setDeletingFirmware(item)}
+                      >
+                        Delete Firmware
+                      </Button>
+                    )}
                   </HStack>
                 </Table.Cell>
               </Table.Row>
@@ -171,6 +203,13 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
           </Button>
         </HStack>
       </Flex>
+      {capabilities.canUploadFirmware && uploadOpen && <UploadFirmwareModal onClose={() => setUploadOpen(false)} />}
+      {capabilities.canEditFirmware && editingId && (
+        <EditFirmwareMetadataModal firmwareId={editingId} onClose={() => setEditingId(undefined)} />
+      )}
+      {capabilities.canDeleteFirmware && deletingFirmware && (
+        <DeleteFirmwareModal firmware={deletingFirmware} onClose={() => setDeletingFirmware(undefined)} />
+      )}
       <FirmwareDetailsDialog firmwareId={selectedFirmwareId} onClose={() => selectFirmware(null)} />
     </Box>
   );
