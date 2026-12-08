@@ -4,8 +4,89 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 import vm from 'node:vm';
+import { createApiLoader } from './load-api-module.mjs';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+
+test('FMS Flavor resolves runtime configuration before build configuration and defaults to owfms', () => {
+  const buildEnv = { VITE_FMS_FLAVOR: 'mango-fms' };
+  assert.equal(createApiLoader()('client').getFmsFlavor(), 'owfms');
+  assert.equal(createApiLoader({ buildEnv })('client').getFmsFlavor(), 'mango-fms');
+  assert.equal(createApiLoader({
+    runtimeEnv: { VITE_FMS_FLAVOR: ' OWFMS ' },
+    buildEnv,
+  })('client').getFmsFlavor(), 'owfms');
+
+  const warnings = [];
+  const load = createApiLoader({
+    runtimeEnv: { VITE_FMS_FLAVOR: 'unknown' },
+    buildEnv,
+    console: { warn: (message) => warnings.push(message) },
+  });
+  assert.equal(load('client').getFmsFlavor(), 'owfms');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /VITE_FMS_FLAVOR.*unknown/i);
+});
+
+test('FMS URL override takes precedence over discovery and runtime overrides build configuration', () => {
+  const discoveredEndpoint = { type: 'owfms', uri: 'https://fms.discovered.test/' };
+  const buildEnv = { VITE_UCENTRALFMS_URL: 'https://fms.build.test/' };
+  const loadRuntime = createApiLoader({
+    runtimeEnv: { VITE_UCENTRALFMS_URL: 'https://fms.runtime.test///' },
+    buildEnv,
+  });
+  const runtimeClient = loadRuntime('client');
+  const runtimeEndpoints = loadRuntime('endpoints');
+  assert.equal(runtimeClient.getFmsBaseUrl(), 'https://fms.runtime.test/api/v1');
+  assert.equal(runtimeClient.axiosFms.defaults.baseURL, 'https://fms.runtime.test/api/v1');
+  assert.equal(runtimeEndpoints.isFmsAvailable(), true);
+  runtimeEndpoints.applyDiscoveredEndpoints([discoveredEndpoint]);
+  assert.equal(runtimeClient.axiosFms.defaults.baseURL, 'https://fms.runtime.test/api/v1');
+
+  const loadBuild = createApiLoader({ buildEnv });
+  loadBuild('endpoints').applyDiscoveredEndpoints([discoveredEndpoint]);
+  assert.equal(loadBuild('client').axiosFms.defaults.baseURL, 'https://fms.build.test/api/v1');
+
+  const loadDiscovered = createApiLoader();
+  const discoveredClient = loadDiscovered('client');
+  const discoveredEndpoints = loadDiscovered('endpoints');
+  assert.equal(discoveredClient.getFmsBaseUrl(), undefined);
+  assert.equal(discoveredEndpoints.isFmsAvailable(), false);
+  discoveredEndpoints.applyDiscoveredEndpoints([discoveredEndpoint]);
+  assert.equal(discoveredClient.axiosFms.defaults.baseURL, 'https://fms.discovered.test/api/v1');
+  assert.equal(discoveredEndpoints.isFmsAvailable(), true);
+});
+
+test('FMS capabilities expose shared reporting and the selected flavor’s catalog workflows', () => {
+  const load = createApiLoader({ runtimeEnv: { VITE_FMS_FLAVOR: 'mango-fms' } });
+  const { getFmsCapabilities } = load('fms/capabilities');
+  assert.deepEqual(getFmsCapabilities(), {
+    flavor: 'mango-fms',
+    canUploadFirmware: true,
+    canEditFirmware: true,
+    canDeleteFirmware: true,
+    canSyncS3Catalog: false,
+    supportsMissingDeviceSet: true,
+    supportsAgeKnownFlag: true,
+    supportsFleetRevisions: true,
+    supportsInventoryHealth: true,
+    supportsDeviceReport: true,
+    supportsDeviceInfo: true,
+  });
+  assert.deepEqual(getFmsCapabilities('owfms'), {
+    flavor: 'owfms',
+    canUploadFirmware: false,
+    canEditFirmware: false,
+    canDeleteFirmware: false,
+    canSyncS3Catalog: true,
+    supportsMissingDeviceSet: false,
+    supportsAgeKnownFlag: false,
+    supportsFleetRevisions: false,
+    supportsInventoryHealth: false,
+    supportsDeviceReport: true,
+    supportsDeviceInfo: true,
+  });
+});
 
 test('index.html loads /env-config.js before Vite module bundle', () => {
   const htmlPath = path.join(ROOT_DIR, 'index.html');
@@ -74,6 +155,8 @@ test('40-generate-config.sh generates valid env-config.js with runtime environme
       VITE_UCENTRALSEC_URL: 'https://sec.runtime.test:16001',
       VITE_UCENTRALPROV_URL: 'https://prov.runtime.test:16005/',
       VITE_MANGO_MDU_URL: 'https://mdu.runtime.test:16010',
+      VITE_FMS_FLAVOR: 'mango-fms',
+      VITE_UCENTRALFMS_URL: 'https://fms.runtime.test',
       REACT_APP_CUSTOM: 'custom-react-val',
       IGNORED_VAR: 'should_not_be_included',
     };
@@ -105,6 +188,8 @@ test('40-generate-config.sh generates valid env-config.js with runtime environme
       'https://mdu.runtime.test:16010',
       'VITE_MANGO_MDU_URL must match runtime environment'
     );
+    assert.equal(sandbox.window._env_.VITE_FMS_FLAVOR, 'mango-fms');
+    assert.equal(sandbox.window._env_.VITE_UCENTRALFMS_URL, 'https://fms.runtime.test');
     assert.strictEqual(
       sandbox.window._env_.REACT_APP_CUSTOM,
       'custom-react-val',

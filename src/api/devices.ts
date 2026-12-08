@@ -1,6 +1,7 @@
 import { useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosProv, axiosGw, axiosMdu, axiosFms, getMduBaseUrl } from './client';
+import { getFmsCapabilities } from './fms/capabilities';
 import type {
   InventoryTagApiResponse,
   GatewayDeviceApiResponse,
@@ -1420,11 +1421,6 @@ const isValidDeviceSetPayload = (data: unknown): data is DeviceTypeSetPayload =>
   !Array.isArray((data as DeviceTypeSetPayload).deviceTypesByClass) &&
   Object.values((data as DeviceTypeSetPayload).deviceTypesByClass!).every(isStringArray);
 
-const isValidDeviceSetResponse = (data: unknown): data is DeviceTypeInfoResponse =>
-  isValidDeviceSetPayload(data) &&
-  ((data as DeviceTypeInfoResponse).missingDeviceSet === undefined ||
-    isValidDeviceSetPayload((data as DeviceTypeInfoResponse).missingDeviceSet));
-
 export const mergeDeviceTypeCatalogs = (
   deviceSetInfo?: DeviceTypeSetPayload | null,
   missingDeviceSetInfo?: DeviceTypeSetPayload | null
@@ -1476,10 +1472,12 @@ const getUnifiedDeviceTypeCatalog = async (
   const { data } = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true', {
     signal,
   });
-  if (!isValidDeviceSetResponse(data)) {
+  const missingDeviceSet = getFmsCapabilities().supportsMissingDeviceSet ? data?.missingDeviceSet : undefined;
+  if (!isValidDeviceSetPayload(data) ||
+      (missingDeviceSet !== undefined && !isValidDeviceSetPayload(missingDeviceSet))) {
     throw new Error('FMS returned an invalid hardware catalog.');
   }
-  return mergeDeviceTypeCatalogs(data, data.missingDeviceSet);
+  return mergeDeviceTypeCatalogs(data, missingDeviceSet);
 };
 
 export const useMergedDeviceTypeCatalog = (enabled = true) => {
