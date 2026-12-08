@@ -26,6 +26,7 @@ const NAV_GROUPS: NavGroup[] = [
       { icon: 'home', label: 'Dashboard', path: '/dashboard' },
       { icon: 'building', label: 'Properties', path: '/properties' },
       { icon: 'device', label: 'Devices', path: '/devices' },
+      { icon: 'layers', label: 'Firmware', path: '/firmware' },
     ],
   },
   {
