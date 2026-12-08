@@ -1387,34 +1387,7 @@ export const useStartTelemetry = () => {
 export const FIRMWARE_CATALOG_STALE_TIME_MS = 30_000;
 
 const FIRMWARE_DEVICE_CATALOG_KEY = ['firmware-device-catalog'] as const;
-const DEVICE_TYPE_INFO_KEY = ['get-device-type-info'] as const;
-const MISSING_DEVICE_TYPE_INFO_KEY = ['get-missing-device-type-info'] as const;
 const AVAILABLE_FIRMWARE_KEY = ['available-firmware'] as const;
-
-export interface DeviceTypeInfoResponse {
-  deviceTypes?: string[];
-  deviceClasses?: string[];
-  deviceTypesByClass?: Record<string, string[]>;
-}
-
-const getFirmwareDeviceSet = async (
-  mode: 'deviceSet' | 'missingDeviceSet',
-  signal: AbortSignal
-): Promise<DeviceTypeInfoResponse> => {
-  const { data } = await axiosFms.get<DeviceTypeInfoResponse>(`firmwares?${mode}=true`, { signal });
-  // An FMS version without this query mode can return the regular firmware list.
-  if (
-    !Array.isArray(data?.deviceTypes) ||
-    !Array.isArray(data.deviceClasses) ||
-    !data.deviceTypesByClass ||
-    typeof data.deviceTypesByClass !== 'object' ||
-    Array.isArray(data.deviceTypesByClass) ||
-    !Object.values(data.deviceTypesByClass).every(Array.isArray)
-  ) {
-    throw new Error('FMS returned an invalid hardware catalog.');
-  }
-  return data;
-};
 
 export interface MergedDeviceTypeCatalog {
   deviceClasses: string[];
@@ -1422,56 +1395,6 @@ export interface MergedDeviceTypeCatalog {
   deviceTypesByClass: Record<string, string[]>;
   missingDeviceTypes: Set<string>;
 }
-
-/**
- * Merges FMS available-firmware catalog (`deviceSet=true`) and discovered-without-firmware
- * catalog (`missingDeviceSet=true`) into a unified lookup while tracking which deviceTypes
- * currently lack uploaded `AVAILABLE` firmware.
- */
-export const mergeDeviceTypeCatalogs = (
-  deviceSetInfo?: DeviceTypeInfoResponse | null,
-  missingDeviceSetInfo?: DeviceTypeInfoResponse | null
-): MergedDeviceTypeCatalog => {
-  const deviceClasses = Array.from(
-    new Set([...(deviceSetInfo?.deviceClasses || []), ...(missingDeviceSetInfo?.deviceClasses || [])])
-  );
-
-  const deviceTypesByClass: Record<string, string[]> = {};
-  const allClasses = new Set([
-    ...Object.keys(deviceSetInfo?.deviceTypesByClass || {}),
-    ...Object.keys(missingDeviceSetInfo?.deviceTypesByClass || {}),
-  ]);
-  for (const cls of allClasses) {
-    deviceTypesByClass[cls] = Array.from(
-      new Set([
-        ...(deviceSetInfo?.deviceTypesByClass?.[cls] || []),
-        ...(missingDeviceSetInfo?.deviceTypesByClass?.[cls] || []),
-      ])
-    );
-  }
-
-  const availableTypes = new Set<string>(deviceSetInfo?.deviceTypes || []);
-  for (const types of Object.values(deviceSetInfo?.deviceTypesByClass || {})) {
-    for (const t of types || []) availableTypes.add(t);
-  }
-
-  const missingDeviceTypes = new Set<string>();
-  for (const t of missingDeviceSetInfo?.deviceTypes || []) {
-    if (!availableTypes.has(t)) missingDeviceTypes.add(t);
-  }
-  for (const types of Object.values(missingDeviceSetInfo?.deviceTypesByClass || {})) {
-    for (const t of types || []) {
-      if (!availableTypes.has(t)) missingDeviceTypes.add(t);
-    }
-  }
-
-  return {
-    deviceClasses,
-    deviceTypes: Array.from(new Set([...availableTypes, ...missingDeviceTypes])),
-    deviceTypesByClass,
-    missingDeviceTypes,
-  };
-};
 
 export interface DeviceTypeCatalogEntry {
   deviceType: string;
@@ -1486,6 +1409,7 @@ export interface DeviceTypeCatalogResponse {
 const isValidUnifiedCatalog = (data: unknown): data is { deviceTypes: DeviceTypeCatalogEntry[] } =>
   !!data &&
   typeof data === 'object' &&
+  !Array.isArray(data) &&
   Array.isArray((data as DeviceTypeCatalogResponse).deviceTypes) &&
   (data as DeviceTypeCatalogResponse).deviceTypes!.every(
     (entry) =>
@@ -1552,51 +1476,18 @@ const getUnifiedDeviceTypeCatalog = async (
 };
 
 export const useMergedDeviceTypeCatalog = (enabled = true) => {
-  const queryClient = useQueryClient();
   const { data, isPending, isFetching, isError, refetch } = useQuery({
     queryKey: FIRMWARE_DEVICE_CATALOG_KEY,
-    queryFn: async ({ signal }) => {
-      try {
-        const unified = await getUnifiedDeviceTypeCatalog(signal);
-        return { unified, failures: [] as string[] };
-      } catch {
-        // Fallback for rolling upgrades against older FMS instances without deviceTypeCatalog=true.
-        const [available, missing] = await Promise.allSettled([
-          queryClient.fetchQuery({
-            queryKey: DEVICE_TYPE_INFO_KEY,
-            queryFn: ({ signal: s }) => getFirmwareDeviceSet('deviceSet', s),
-            staleTime: 0,
-          }),
-          queryClient.fetchQuery({
-            queryKey: MISSING_DEVICE_TYPE_INFO_KEY,
-            queryFn: ({ signal: s }) => getFirmwareDeviceSet('missingDeviceSet', s),
-            staleTime: 0,
-          }),
-        ]);
-
-        if (available.status === 'fulfilled' && missing.status === 'fulfilled') {
-          return {
-            unified: mergeDeviceTypeCatalogs(available.value, missing.value),
-            failures: [] as string[],
-          };
-        }
-
-        const failures = [
-          ...(available.status === 'rejected' ? ['Available firmware'] : []),
-          ...(missing.status === 'rejected' ? ['Discovered devices without firmware'] : []),
-        ];
-        throw new Error(`Failed to load device-type catalog: ${failures.join(', ')}`);
-      }
-    },
+    queryFn: ({ signal }) => getUnifiedDeviceTypeCatalog(signal),
     staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
     refetchInterval: FIRMWARE_CATALOG_STALE_TIME_MS,
     enabled,
   });
 
   return {
-    mergedCatalog: enabled ? data?.unified : undefined,
+    mergedCatalog: enabled ? data : undefined,
     isLoading: enabled && isPending,
-    failures: isError ? ['Device-type catalog'] : (data?.failures ?? []),
+    failures: isError ? ['device-type catalog'] : [],
     isFetching,
     refetch: () => refetch({ cancelRefetch: false }),
   };
@@ -1605,10 +1496,8 @@ export const useMergedDeviceTypeCatalog = (enabled = true) => {
 export const invalidateFirmwareCatalogQueries = (
   client: Pick<QueryClient, 'cancelQueries' | 'invalidateQueries'>
 ): void => {
-  // A firmware mutation needs a new pair even if a pre-mutation refresh is in flight.
+  // A firmware mutation needs a new catalog snapshot even if a pre-mutation refresh is in flight.
   void client.cancelQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
-  void client.cancelQueries({ queryKey: DEVICE_TYPE_INFO_KEY });
-  void client.cancelQueries({ queryKey: MISSING_DEVICE_TYPE_INFO_KEY });
   void client.invalidateQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
   void client.invalidateQueries({ queryKey: AVAILABLE_FIRMWARE_KEY });
 };
