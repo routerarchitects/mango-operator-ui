@@ -1396,68 +1396,75 @@ export interface MergedDeviceTypeCatalog {
   missingDeviceTypes: Set<string>;
 }
 
-export interface DeviceTypeCatalogEntry {
-  deviceType: string;
-  platform: string;
-  firmwareAvailable: boolean;
+export interface DeviceTypeSetPayload {
+  deviceTypes?: string[];
+  deviceClasses?: string[];
+  deviceTypesByClass?: Record<string, string[]>;
 }
 
-export interface DeviceTypeCatalogResponse {
-  deviceTypes?: DeviceTypeCatalogEntry[];
+export interface DeviceTypeInfoResponse extends DeviceTypeSetPayload {
+  missingDeviceSet?: DeviceTypeSetPayload;
 }
 
-const isValidUnifiedCatalog = (data: unknown): data is { deviceTypes: DeviceTypeCatalogEntry[] } =>
+const isStringArray = (val: unknown): val is string[] =>
+  Array.isArray(val) && val.every((item) => typeof item === 'string');
+
+const isValidDeviceSetPayload = (data: unknown): data is DeviceTypeSetPayload =>
   !!data &&
   typeof data === 'object' &&
   !Array.isArray(data) &&
-  Array.isArray((data as DeviceTypeCatalogResponse).deviceTypes) &&
-  (data as DeviceTypeCatalogResponse).deviceTypes!.every(
-    (entry) =>
-      !!entry &&
-      typeof entry === 'object' &&
-      typeof entry.deviceType === 'string' &&
-      typeof entry.platform === 'string' &&
-      typeof entry.firmwareAvailable === 'boolean'
+  isStringArray((data as DeviceTypeSetPayload).deviceTypes) &&
+  isStringArray((data as DeviceTypeSetPayload).deviceClasses) &&
+  !!(data as DeviceTypeSetPayload).deviceTypesByClass &&
+  typeof (data as DeviceTypeSetPayload).deviceTypesByClass === 'object' &&
+  !Array.isArray((data as DeviceTypeSetPayload).deviceTypesByClass) &&
+  Object.values((data as DeviceTypeSetPayload).deviceTypesByClass!).every(isStringArray);
+
+const isValidDeviceSetResponse = (data: unknown): data is DeviceTypeInfoResponse =>
+  isValidDeviceSetPayload(data) &&
+  ((data as DeviceTypeInfoResponse).missingDeviceSet === undefined ||
+    isValidDeviceSetPayload((data as DeviceTypeInfoResponse).missingDeviceSet));
+
+export const mergeDeviceTypeCatalogs = (
+  deviceSetInfo?: DeviceTypeSetPayload | null,
+  missingDeviceSetInfo?: DeviceTypeSetPayload | null
+): MergedDeviceTypeCatalog => {
+  const deviceClasses = Array.from(
+    new Set([...(deviceSetInfo?.deviceClasses || []), ...(missingDeviceSetInfo?.deviceClasses || [])])
   );
 
-export const toMergedDeviceTypeCatalog = (
-  catalog: DeviceTypeCatalogResponse
-): MergedDeviceTypeCatalog => {
-  const deviceClasses = new Set<string>();
-  const deviceTypes = new Set<string>();
-  const byClass: Record<string, Set<string>> = {};
-  const availableTypes = new Set<string>();
-  const missingDeviceTypes = new Set<string>();
-
-  for (const entry of catalog.deviceTypes || []) {
-    const dt = entry.deviceType.trim();
-    if (!dt) continue;
-    deviceTypes.add(dt);
-    const cls = entry.platform.trim();
-    if (cls) {
-      deviceClasses.add(cls);
-      if (!byClass[cls]) byClass[cls] = new Set<string>();
-      byClass[cls].add(dt);
-    }
-    if (entry.firmwareAvailable) {
-      availableTypes.add(dt);
-    } else {
-      missingDeviceTypes.add(dt);
-    }
-  }
-
-  for (const dt of availableTypes) {
-    missingDeviceTypes.delete(dt);
-  }
-
   const deviceTypesByClass: Record<string, string[]> = {};
-  for (const [cls, set] of Object.entries(byClass)) {
-    deviceTypesByClass[cls] = Array.from(set);
+  const allClasses = new Set([
+    ...Object.keys(deviceSetInfo?.deviceTypesByClass || {}),
+    ...Object.keys(missingDeviceSetInfo?.deviceTypesByClass || {}),
+  ]);
+  for (const cls of allClasses) {
+    deviceTypesByClass[cls] = Array.from(
+      new Set([
+        ...(deviceSetInfo?.deviceTypesByClass?.[cls] || []),
+        ...(missingDeviceSetInfo?.deviceTypesByClass?.[cls] || []),
+      ])
+    );
+  }
+
+  const availableTypes = new Set<string>(deviceSetInfo?.deviceTypes || []);
+  for (const types of Object.values(deviceSetInfo?.deviceTypesByClass || {})) {
+    for (const t of types || []) availableTypes.add(t);
+  }
+
+  const missingDeviceTypes = new Set<string>();
+  for (const t of missingDeviceSetInfo?.deviceTypes || []) {
+    if (!availableTypes.has(t)) missingDeviceTypes.add(t);
+  }
+  for (const types of Object.values(missingDeviceSetInfo?.deviceTypesByClass || {})) {
+    for (const t of types || []) {
+      if (!availableTypes.has(t)) missingDeviceTypes.add(t);
+    }
   }
 
   return {
-    deviceClasses: Array.from(deviceClasses),
-    deviceTypes: Array.from(deviceTypes),
+    deviceClasses,
+    deviceTypes: Array.from(new Set([...availableTypes, ...missingDeviceTypes])),
     deviceTypesByClass,
     missingDeviceTypes,
   };
@@ -1466,13 +1473,13 @@ export const toMergedDeviceTypeCatalog = (
 const getUnifiedDeviceTypeCatalog = async (
   signal: AbortSignal
 ): Promise<MergedDeviceTypeCatalog> => {
-  const { data } = await axiosFms.get<DeviceTypeCatalogResponse>('firmwares?deviceTypeCatalog=true', {
+  const { data } = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true', {
     signal,
   });
-  if (!isValidUnifiedCatalog(data)) {
-    throw new Error('FMS returned an invalid unified device-type catalog.');
+  if (!isValidDeviceSetResponse(data)) {
+    throw new Error('FMS returned an invalid hardware catalog.');
   }
-  return toMergedDeviceTypeCatalog(data);
+  return mergeDeviceTypeCatalogs(data, data.missingDeviceSet);
 };
 
 export const useMergedDeviceTypeCatalog = (enabled = true) => {

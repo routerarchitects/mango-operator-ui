@@ -66,23 +66,16 @@ const loadMissingFirmwareBadge = () => {
   return exports.MissingFirmwareBadge;
 };
 
-const makeUnifiedCatalogResponse = (availableByClass = {}, missingByClass = {}, unclassifiedMissing = []) => {
-  const deviceTypes = [];
-  for (const [platform, types] of Object.entries(availableByClass)) {
-    for (const deviceType of types) {
-      deviceTypes.push({ deviceType, platform, firmwareAvailable: true });
-    }
-  }
-  for (const [platform, types] of Object.entries(missingByClass)) {
-    for (const deviceType of types) {
-      deviceTypes.push({ deviceType, platform, firmwareAvailable: false });
-    }
-  }
-  for (const deviceType of unclassifiedMissing) {
-    deviceTypes.push({ deviceType, platform: '', firmwareAvailable: false });
-  }
-  return { deviceTypes };
-};
+const makeDeviceSetPayload = (byClass = {}, extraTypes = []) => ({
+  deviceTypes: Array.from(new Set([...Object.values(byClass).flat(), ...extraTypes])),
+  deviceClasses: Object.keys(byClass),
+  deviceTypesByClass: byClass,
+});
+
+const makeUnifiedCatalogResponse = (availableByClass = {}, missingByClass = {}, unclassifiedMissing = []) => ({
+  ...makeDeviceSetPayload(availableByClass),
+  missingDeviceSet: makeDeviceSetPayload(missingByClass, unclassifiedMissing),
+});
 
 const makeMergedCatalog = (availableByClass = {}, missingByClass = {}, unclassifiedMissing = []) => {
   const deviceTypesByClass = {};
@@ -126,7 +119,7 @@ const observeCatalog = (axiosFms, client = createTestClient()) => {
   return { mod, observer, options, client };
 };
 
-test('catalog query fetches unified FMS deviceTypeCatalog with bounded freshness', async () => {
+test('catalog query fetches unified FMS deviceSet=true with additive missingDeviceSet and bounded freshness', async () => {
   const calls = [];
   const { mod, observer, options, client } = observeCatalog({
     get: async (url) => {
@@ -142,7 +135,7 @@ test('catalog query fetches unified FMS deviceTypeCatalog with bounded freshness
     assert.equal(options.enabled, true);
 
     await observer.refetch();
-    assert.deepEqual(calls, ['firmwares?deviceTypeCatalog=true']);
+    assert.deepEqual(calls, ['firmwares?deviceSet=true']);
     const { mergedCatalog, failures } = mod.useMergedDeviceTypeCatalog();
     assert.deepEqual(failures, []);
     assert.deepEqual(mergedCatalog.deviceTypesByClass.ap, ['ap_available', 'ap_discovered']);
@@ -153,12 +146,32 @@ test('catalog query fetches unified FMS deviceTypeCatalog with bounded freshness
   }
 });
 
-test('legacy or malformed responses fail without falling back to deviceSet/missingDeviceSet and preserve prior catalog', async () => {
+test('older FMS deviceSet=true response without missingDeviceSet succeeds cleanly', async () => {
+  const calls = [];
+  const { mod, observer, client } = observeCatalog({
+    get: async (url) => {
+      calls.push(url);
+      return { data: makeDeviceSetPayload({ ap: ['legacy_ap'] }) };
+    },
+  });
+  try {
+    await observer.refetch();
+    assert.deepEqual(calls, ['firmwares?deviceSet=true']);
+    const { mergedCatalog, failures } = mod.useMergedDeviceTypeCatalog();
+    assert.deepEqual(failures, []);
+    assert.deepEqual(mergedCatalog.deviceTypes, ['legacy_ap']);
+    assert.equal(mergedCatalog.missingDeviceTypes.size, 0);
+  } finally {
+    client.clear();
+  }
+});
+
+test('legacy firmware-list or malformed responses fail without extra calls and preserve prior catalog', async () => {
   const invalidPayloads = [
     { firmwares: [] },
     [],
     { deviceTypes: 'not-an-array' },
-    { deviceTypes: [{ deviceType: 123, platform: 'ap', firmwareAvailable: true }] },
+    { ...makeDeviceSetPayload({ ap: ['ok'] }), missingDeviceSet: 'bad' },
   ];
 
   for (const payload of invalidPayloads) {
@@ -179,7 +192,7 @@ test('legacy or malformed responses fail without falling back to deviceSet/missi
 
       returnValid = false;
       await observer.refetch();
-      assert.deepEqual(calls, ['firmwares?deviceTypeCatalog=true', 'firmwares?deviceTypeCatalog=true']);
+      assert.deepEqual(calls, ['firmwares?deviceSet=true', 'firmwares?deviceSet=true']);
       const failed = mod.useMergedDeviceTypeCatalog();
       assert.deepEqual(failed.failures, ['device-type catalog']);
       assert.deepEqual(failed.mergedCatalog.deviceTypes, ['ap_ok', 'ap_missing']);
@@ -190,7 +203,7 @@ test('legacy or malformed responses fail without falling back to deviceSet/missi
   }
 });
 
-test('HTTP 503 does not fall back to two-request flow, preserves prior catalog, and recovers on retry', async () => {
+test('HTTP 503 preserves prior catalog and recovers on retry', async () => {
   let failWith503 = false;
   const calls = [];
   const { mod, observer, client } = observeCatalog({
@@ -210,7 +223,7 @@ test('HTTP 503 does not fall back to two-request flow, preserves prior catalog, 
 
     failWith503 = true;
     await observer.refetch();
-    assert.deepEqual(calls, ['firmwares?deviceTypeCatalog=true', 'firmwares?deviceTypeCatalog=true']);
+    assert.deepEqual(calls, ['firmwares?deviceSet=true', 'firmwares?deviceSet=true']);
     const failed = mod.useMergedDeviceTypeCatalog();
     assert.deepEqual(failed.failures, ['device-type catalog']);
     assert.deepEqual(failed.mergedCatalog.deviceTypes, ['ap_cached', 'sw_missing']);
@@ -218,9 +231,9 @@ test('HTTP 503 does not fall back to two-request flow, preserves prior catalog, 
     failWith503 = false;
     await failed.refetch();
     assert.deepEqual(calls, [
-      'firmwares?deviceTypeCatalog=true',
-      'firmwares?deviceTypeCatalog=true',
-      'firmwares?deviceTypeCatalog=true',
+      'firmwares?deviceSet=true',
+      'firmwares?deviceSet=true',
+      'firmwares?deviceSet=true',
     ]);
     assert.deepEqual(mod.useMergedDeviceTypeCatalog().failures, []);
   } finally {
@@ -228,7 +241,7 @@ test('HTTP 503 does not fall back to two-request flow, preserves prior catalog, 
   }
 });
 
-test('query cancellation does not trigger fallback requests and preserves prior catalog', async () => {
+test('query cancellation does not trigger extra requests and preserves prior catalog', async () => {
   const client = createTestClient();
   const calls = [];
   let mode = 'initial';
@@ -262,7 +275,7 @@ test('query cancellation does not trigger fallback requests and preserves prior 
     await client.cancelQueries({ queryKey: ['firmware-device-catalog'] });
     await pending;
 
-    assert.deepEqual(calls.map((c) => c.url), ['firmwares?deviceTypeCatalog=true', 'firmwares?deviceTypeCatalog=true']);
+    assert.deepEqual(calls.map((c) => c.url), ['firmwares?deviceSet=true', 'firmwares?deviceSet=true']);
     assert.equal(calls[1].signal.aborted, true);
     assert.deepEqual(mod.useMergedDeviceTypeCatalog().mergedCatalog.deviceTypes, ['ap_initial']);
 
@@ -615,7 +628,7 @@ test('a continuously observed catalog polls the unified endpoint atomically', as
     assert.equal(calls.length, 1);
 
     t.mock.timers.tick(mod.FIRMWARE_CATALOG_STALE_TIME_MS);
-    assert.deepEqual(calls.slice(1), ['firmwares?deviceTypeCatalog=true']);
+    assert.deepEqual(calls.slice(1), ['firmwares?deviceSet=true']);
     await Promise.resolve();
     const refreshing = mod.useMergedDeviceTypeCatalog();
     assert.equal(refreshing.isFetching, true);

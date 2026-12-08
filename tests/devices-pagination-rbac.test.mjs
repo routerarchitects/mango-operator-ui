@@ -1107,7 +1107,7 @@ test('DeviceConfigTab implements all 6 OWPROV provisioning subtabs and all 11 Ma
   );
 });
 
-test('Device Type and Device Group options integrate with FMS firmwares?deviceTypeCatalog=true API matching OWPROV', () => {
+test('Device Type and Device Group options integrate with FMS firmwares?deviceSet=true API matching OWPROV', () => {
   const devicesApiPath = path.join(ROOT_DIR, 'src', 'api', 'devices.ts');
   const devicesApiContent = fs.readFileSync(devicesApiPath, 'utf-8');
 
@@ -1121,8 +1121,8 @@ test('Device Type and Device Group options integrate with FMS firmwares?deviceTy
     'devices.ts must export useMergedDeviceTypeCatalog'
   );
   assert.ok(
-    devicesApiContent.includes('firmwares?deviceTypeCatalog=true'),
-    'devices.ts must query axiosFms firmwares?deviceTypeCatalog=true matching OWPROV'
+    devicesApiContent.includes('firmwares?deviceSet=true'),
+    'devices.ts must query axiosFms firmwares?deviceSet=true matching OWPROV'
   );
 
   // Verify MainConfigSubTab consumes useMergedDeviceTypeCatalog for dynamic deviceClasses & deviceTypesByClass
