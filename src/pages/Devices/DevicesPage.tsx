@@ -31,7 +31,7 @@ export const DevicesPage: React.FC = () => {
 
     if (serialParam) {
       const targetWorkspaceTab: DeviceWorkspaceTab =
-        rawTab === 'configuration' || rawTab === 'activity' ? rawTab : 'overview';
+        rawTab === 'configuration' || rawTab === 'activity' || rawTab === 'firmware' ? rawTab : 'overview';
 
       if (
         serialParam !== currentStore.selectedSerialNumber ||

@@ -301,6 +301,7 @@ export const useDeviceRevisionHistory = (serial = '', options: FmsOffsetOptions 
     queryKey: ['fms', 'revision-history', clean, options],
     queryFn: ({ signal }) => getDeviceRevisionHistory(clean, options, signal),
     enabled: enabled && Boolean(clean) && !isFmsEndpointMissing(),
+    ...bootstrapQueryOptions,
   });
 };
 

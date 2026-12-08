@@ -1,7 +1,8 @@
 import { create } from 'zustand';
+import type { DeviceWorkspaceTab } from '@/types/device';
 
 export type DevicesMainTab = 'all' | 'dashboard' | 'blacklist';
-export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity';
+export type { DeviceWorkspaceTab } from '@/types/device';
 export type DeviceConfigSubTab = 'main' | 'special' | 'computed' | 'overrides' | 'notes' | 'state';
 
 export interface DevicesUiState {

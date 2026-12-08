@@ -1085,8 +1085,8 @@ test('DeviceConfigTab implements all 6 OWPROV provisioning subtabs and all 11 Ma
   const typesPath = path.join(ROOT_DIR, 'src', 'types', 'device.ts');
   const typesContent = fs.readFileSync(typesPath, 'utf-8');
   assert.ok(
-    typesContent.includes("export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity';"),
-    'DeviceWorkspaceTab must only include overview, configuration, activity'
+    typesContent.includes("export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity' | 'firmware';"),
+    'DeviceWorkspaceTab must include Overview, Configuration, Activity, and Firmware'
   );
 });
 
