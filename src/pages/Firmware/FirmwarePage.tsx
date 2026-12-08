@@ -7,6 +7,9 @@ import { useFirmwareUiStore, type FirmwareTab } from '@/stores/firmwareUiStore';
 import { Header } from '@/layout/Header';
 import { themeColors } from '@/theme';
 import { CatalogTab } from './CatalogTab';
+import { FirmwareReportTab } from './FirmwareReportTab';
+import { FleetRevisionsTab } from './FleetRevisionsTab';
+import { InventoryHealthTab } from './InventoryHealthTab';
 
 const FIRMWARE_TABS: { id: FirmwareTab; label: string; capability?: keyof FmsCapabilities }[] = [
   { id: 'catalog', label: 'Catalog' },
@@ -85,6 +88,21 @@ export const FirmwarePage = () => {
           <Tabs.Content value="catalog">
             <CatalogTab capabilities={capabilities} />
           </Tabs.Content>
+          {capabilities.supportsDeviceReport && (
+            <Tabs.Content value="report">
+              <FirmwareReportTab />
+            </Tabs.Content>
+          )}
+          {capabilities.supportsFleetRevisions && (
+            <Tabs.Content value="revisions">
+              <FleetRevisionsTab />
+            </Tabs.Content>
+          )}
+          {capabilities.supportsInventoryHealth && (
+            <Tabs.Content value="inventory">
+              <InventoryHealthTab />
+            </Tabs.Content>
+          )}
         </Tabs.Root>
       )}
     </Box>
