@@ -26,7 +26,12 @@ export const createSourceLoader = ({ runtimeEnv, buildEnv, console = globalThis.
     const exports = {};
     const requireModule = (name) => {
       const override = moduleOverrides[name];
-      if (override != null) return override;
+      if (override != null) {
+        if (name === '@tanstack/react-query' && typeof override === 'object') {
+          return { ...require(name), ...override };
+        }
+        return override;
+      }
       if (name.startsWith('@/')) return load(resolveSource(name.slice(2), sourceRoot));
       if (name.startsWith('.')) return load(resolveSource(name, url));
       return require(name);
