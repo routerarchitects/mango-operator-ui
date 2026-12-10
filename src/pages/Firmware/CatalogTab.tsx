@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Badge, Box, Button, Flex, HStack, Switch, Table, Text } from '@chakra-ui/react';
+import { Badge, Box, Button, Flex, HStack, IconButton, Switch, Table, Text } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import { useGetFirmwaresPage, useMergedDeviceTypeCatalog, useSyncS3Catalog } from '@/api/fms/catalog';
 import type { FmsCapabilities } from '@/api/fms/capabilities';
-import type { FirmwareItem } from '@/api/fms/types';
+import type { FirmwareItem, FmsPlatform } from '@/api/fms/types';
 import { Icon } from '@/components/icons/Icon';
 import { FirmwareCatalogStatus } from '@/components/ui/FirmwareCatalogStatus';
 import { useFirmwareUiStore } from '@/stores/firmwareUiStore';
@@ -19,6 +19,20 @@ import { formatFirmwarePlatform } from './firmwareFormat';
 
 const EMPTY_DEVICE_TYPES: string[] = [];
 const PAGE_SIZES = [25, 50, 100];
+
+const PLATFORM_BADGE_STYLES: Record<FmsPlatform, { bg: string; color: string; borderColor: string }> = {
+  ap: { bg: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' },
+  switch: { bg: '#faf5ff', color: '#7e22ce', borderColor: '#e9d5ff' },
+  olg: { bg: '#f0fdfa', color: '#0f766e', borderColor: '#99f6e4' },
+};
+
+const TABLE_HEADER_PROPS = {
+  fontSize: '11px',
+  fontWeight: '700',
+  color: themeColors.text.secondary,
+  textTransform: 'uppercase' as const,
+  letterSpacing: '0.5px',
+};
 
 export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) => {
   const {
@@ -37,6 +51,7 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
     offset: pageIndex * pageSize,
   });
   const sync = useSyncS3Catalog();
+  const showActions = capabilities.canEditFirmware || capabilities.canDeleteFirmware;
 
   return (
     <Box bg={themeColors.panel.bg} border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px">
@@ -94,65 +109,152 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
         <Table.Root size="sm" variant="line">
           <Table.Header bg={themeColors.canvas.bg}>
             <Table.Row>
-              <Table.ColumnHeader>Device Type</Table.ColumnHeader>
-              <Table.ColumnHeader>Platform</Table.ColumnHeader>
-              <Table.ColumnHeader>Revision</Table.ColumnHeader>
-              <Table.ColumnHeader>Release</Table.ColumnHeader>
-              <Table.ColumnHeader>Channel / Latest</Table.ColumnHeader>
-              <Table.ColumnHeader>Image Date</Table.ColumnHeader>
-              <Table.ColumnHeader textAlign="end">Size</Table.ColumnHeader>
-              <Table.ColumnHeader>Actions</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Device Type</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Platform</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Revision</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Release</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Channel / Latest</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Image Date</Table.ColumnHeader>
+              <Table.ColumnHeader {...TABLE_HEADER_PROPS} textAlign="end">Size</Table.ColumnHeader>
+              {showActions && <Table.ColumnHeader {...TABLE_HEADER_PROPS}>Actions</Table.ColumnHeader>}
             </Table.Row>
           </Table.Header>
           <Table.Body>
             {page.data?.items.map((item) => (
-              <Table.Row key={item.id}>
-                <Table.Cell>{item.deviceType}</Table.Cell>
-                <Table.Cell>{formatFirmwarePlatform(item.platform)}</Table.Cell>
-                <Table.Cell>{item.revision}</Table.Cell>
-                <Table.Cell>{item.release || '—'}</Table.Cell>
-                <Table.Cell>
-                  <HStack gap={1} wrap="wrap">
-                    {item.isRC && <Badge colorPalette="purple">Release Candidate</Badge>}
-                    {item.latest && <Badge colorPalette="green">Latest</Badge>}
-                    {!item.isRC && !item.latest && '—'}
-                  </HStack>
+              <Table.Row
+                key={item.id}
+                onClick={() => selectFirmware(item.id)}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                    e.preventDefault();
+                    selectFirmware(item.id);
+                  }
+                }}
+                tabIndex={0}
+                cursor="pointer"
+                transition="background 0.1s ease"
+                _hover={{ bg: '#f8fafc' }}
+                _focusVisible={{ outline: `2px solid ${themeColors.brand.accent}`, outlineOffset: '-2px' }}
+              >
+                <Table.Cell
+                  fontFamily="monospace"
+                  fontSize="12px"
+                  fontWeight="600"
+                  color={themeColors.brand.accent}
+                >
+                  {item.deviceType}
                 </Table.Cell>
-                <Table.Cell>{formatEpochSeconds(item.imageDate)}</Table.Cell>
-                <Table.Cell textAlign="end">{formatBytes(item.size)}</Table.Cell>
                 <Table.Cell>
-                  <HStack gap={2}>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => selectFirmware(item.id)}
-                      aria-label={`View details for ${item.deviceType} ${item.revision}`}
+                  {item.platform ? (
+                    <Box
+                      as="span"
+                      display="inline-block"
+                      fontSize="11px"
+                      fontWeight="700"
+                      px={2}
+                      py={0.5}
+                      borderRadius="full"
+                      border="1px solid"
+                      fontFamily="monospace"
+                      whiteSpace="nowrap"
+                      {...PLATFORM_BADGE_STYLES[item.platform]}
                     >
-                      View Details
-                    </Button>
-                    {capabilities.canEditFirmware && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        aria-label={`Edit Metadata for ${item.deviceType} ${item.revision}`}
-                        onClick={() => setEditingId(item.id)}
-                      >
-                        Edit Metadata
-                      </Button>
+                      {formatFirmwarePlatform(item.platform)}
+                    </Box>
+                  ) : (
+                    <Text as="span" color={themeColors.text.muted}>—</Text>
+                  )}
+                </Table.Cell>
+                <Table.Cell>
+                  <Box
+                    as="span"
+                    display="inline-flex"
+                    alignItems="center"
+                    gap="6px"
+                    bg="#fef3c7"
+                    border="1px solid #fde68a"
+                    color="#92400e"
+                    px="10px"
+                    py="3px"
+                    borderRadius="full"
+                    whiteSpace="nowrap"
+                    fontSize="11px"
+                    fontFamily="monospace"
+                    fontWeight="600"
+                    lineHeight="1.2"
+                    title={item.revision}
+                  >
+                    <Box as="span" fontSize="10px" fontWeight="700" color="#b45309" flexShrink={0}>
+                      &lt;&gt;
+                    </Box>
+                    <Box as="span" whiteSpace="nowrap">
+                      {item.revision}
+                    </Box>
+                  </Box>
+                </Table.Cell>
+                <Table.Cell
+                  fontFamily="monospace"
+                  fontSize="12px"
+                  color={item.release ? themeColors.text.secondary : themeColors.text.muted}
+                >
+                  {item.release || '—'}
+                </Table.Cell>
+                <Table.Cell>
+                  <HStack gap={1.5} wrap="wrap">
+                    {item.isRC && (
+                      <Badge colorPalette="purple" borderRadius="full" px={2.5} fontSize="11px">
+                        Release Candidate
+                      </Badge>
                     )}
-                    {capabilities.canDeleteFirmware && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        colorPalette="red"
-                        aria-label={`Delete Firmware for ${item.deviceType} ${item.revision}`}
-                        onClick={() => setDeletingFirmware(item)}
-                      >
-                        Delete Firmware
-                      </Button>
+                    {item.latest && (
+                      <Badge colorPalette="green" borderRadius="full" px={2.5} fontSize="11px">
+                        Latest
+                      </Badge>
+                    )}
+                    {!item.isRC && !item.latest && (
+                      <Text as="span" color={themeColors.text.muted}>—</Text>
                     )}
                   </HStack>
                 </Table.Cell>
+                <Table.Cell fontSize="12px" color={themeColors.text.secondary} whiteSpace="nowrap">
+                  {formatEpochSeconds(item.imageDate)}
+                </Table.Cell>
+                <Table.Cell textAlign="end" fontFamily="monospace" fontSize="12px" color={themeColors.text.secondary} whiteSpace="nowrap">
+                  {formatBytes(item.size)}
+                </Table.Cell>
+                {showActions && (
+                  <Table.Cell>
+                    <HStack gap={1} onClick={(e) => e.stopPropagation()}>
+                      {capabilities.canEditFirmware && (
+                        <IconButton
+                          size="xs"
+                          variant="ghost"
+                          color={themeColors.text.secondary}
+                          _hover={{ bg: '#eff6ff', color: themeColors.brand.accent }}
+                          aria-label={`Edit Metadata for ${item.deviceType} ${item.revision}`}
+                          title="Edit Metadata"
+                          onClick={() => setEditingId(item.id)}
+                        >
+                          <Icon name="edit" size={14} />
+                        </IconButton>
+                      )}
+                      {capabilities.canDeleteFirmware && (
+                        <IconButton
+                          size="xs"
+                          variant="ghost"
+                          colorPalette="red"
+                          color={themeColors.status.error.text}
+                          _hover={{ bg: '#fee2e2', color: '#b91c1c' }}
+                          aria-label={`Delete Firmware for ${item.deviceType} ${item.revision}`}
+                          title="Delete Firmware"
+                          onClick={() => setDeletingFirmware(item)}
+                        >
+                          <Icon name="trash" size={14} />
+                        </IconButton>
+                      )}
+                    </HStack>
+                  </Table.Cell>
+                )}
               </Table.Row>
             ))}
           </Table.Body>

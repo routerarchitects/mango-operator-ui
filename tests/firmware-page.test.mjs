@@ -69,25 +69,122 @@ test('Catalog exposes the legacy sync action and keeps catalog filters in both f
   assert.match(legacy, /Release Candidates Only/);
   assert.match(legacy, /Search device types/);
   assert.match(legacy, /fixture-r1/);
-  assert.doesNotMatch(legacy, /Upload Firmware|Edit Metadata|Delete Firmware/);
+  assert.doesNotMatch(legacy, /Upload Firmware|Edit Metadata|Delete Firmware|View Details/);
 
   window._env_.VITE_FMS_FLAVOR = 'mango-fms';
   const mango = await renderFirmwarePage('/firmware?tab=catalog', firmwares);
-  assert.doesNotMatch(mango, /Read-only catalog|Sync S3 Catalog/);
+  assert.doesNotMatch(mango, /Read-only catalog|Sync S3 Catalog|View Details/);
   assert.match(mango, /<button[^>]*>Upload Firmware<\/button>/);
-  assert.match(mango, /<button[^>]*aria-label="Edit Metadata for fixture_ap fixture-r1"/);
-  assert.match(mango, /<button[^>]*aria-label="Delete Firmware for fixture_ap fixture-r1"/);
+  assert.match(mango, /<button[^>]*aria-label="Edit Metadata for fixture_ap fixture-r1"[^>]*><svg/);
+  assert.match(mango, /<button[^>]*aria-label="Delete Firmware for fixture_ap fixture-r1"[^>]*><svg/);
+  assert.doesNotMatch(mango, /<button[^>]*>Edit Metadata<\/button>/);
+  assert.doesNotMatch(mango, /<button[^>]*>Delete Firmware<\/button>/);
   assert.match(mango, /Release Candidates Only/);
   assert.match(mango, /Search device types/);
 });
 
-test('Catalog renders firmware metadata columns and row actions', async () => {
+test('Catalog rows open firmware details on click while action icons stop propagation and highlight metadata', async () => {
+  const { applyDiscoveredEndpoints } = await server.ssrLoadModule('/src/api/endpoints.ts');
+  applyDiscoveredEndpoints([{ type: 'owfms', uri: 'https://fms.example' }]);
+  window._env_.VITE_FMS_FLAVOR = 'mango-fms';
+
+  const firmwares = [{
+    id: 'firmware-1',
+    deviceType: 'fixture_ap',
+    revision: 'fixture-r1',
+    platform: 'ap',
+    isRC: true,
+    latest: true,
+  }];
+  const markup = (await renderFirmwarePage('/firmware?tab=catalog', firmwares))
+    .replace(/<style[^>]*>[^]*?<\/style>/g, '');
+  assert.match(markup, /<tr[^>]*tabindex="0"[^>]*>/);
+  assert.match(markup, /&lt;&gt;<\/span>(?:<!--[^>]*-->)?<span[^>]*>fixture-r1<\/span>/);
+  assert.match(markup, />AP<\/span>/);
+  assert.match(markup, />Release Candidate<\/span>/);
+  assert.match(markup, />Latest<\/span>/);
+
+  const { createSourceLoader } = await import('./load-api-module.mjs');
+  const selected = [];
+  const load = createSourceLoader({
+    runtimeEnv: { VITE_FMS_FLAVOR: 'mango-fms' },
+    moduleOverrides: {
+      react: {
+        useState: (initial) => [initial, () => {}],
+      },
+      '@/api/fms/catalog': {
+        useGetFirmwaresPage: () => ({ data: { items: firmwares, total: 1, hasMore: false } }),
+        useMergedDeviceTypeCatalog: () => ({ mergedCatalog: { deviceTypes: ['fixture_ap'], missingDeviceTypes: new Set() }, isLoading: false, failures: [] }),
+        useSyncS3Catalog: () => ({ isPending: false, checkingCatalog: false, isError: false, isSuccess: false, mutate: () => {} }),
+      },
+      '@/stores/firmwareUiStore': {
+        useFirmwareUiStore: () => ({
+          deviceType: '',
+          rcOnly: false,
+          pageSize: 25,
+          pageIndex: 0,
+          selectedFirmwareId: null,
+          setDeviceType: () => {},
+          setRcOnly: () => {},
+          setPageSize: () => {},
+          setPageIndex: () => {},
+          selectFirmware: (id) => selected.push(id),
+        }),
+      },
+    },
+  });
+  const { CatalogTab } = load('pages/Firmware/CatalogTab');
+  const { getFmsCapabilities } = load('api/fms/capabilities');
+  const findAll = (node, predicate, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (predicate(node)) out.push(node);
+    const children = node.props?.children;
+    for (const child of (Array.isArray(children) ? children.flat(Infinity) : [children])) {
+      findAll(child, predicate, out);
+    }
+    return out;
+  };
+
+  const tree = CatalogTab({ capabilities: getFmsCapabilities('mango-fms') });
+  const clickableRows = findAll(tree, (node) => typeof node.props?.onClick === 'function' && node.props?.tabIndex === 0);
+  assert.equal(clickableRows.length, 1);
+
+  clickableRows[0].props.onClick();
+  assert.deepEqual(selected, ['firmware-1']);
+
+  clickableRows[0].props.onKeyDown({
+    key: 'Enter',
+    target: clickableRows[0],
+    currentTarget: clickableRows[0],
+    preventDefault: () => {},
+  });
+  assert.deepEqual(selected, ['firmware-1', 'firmware-1']);
+
+  let stopped = false;
+  const actionClickables = findAll(clickableRows[0], (node) => typeof node.props?.onClick === 'function' && node !== clickableRows[0]);
+  assert.equal(actionClickables.length, 3);
+  actionClickables[0].props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true);
+  actionClickables[1].props.onClick();
+  actionClickables[2].props.onClick();
+  assert.deepEqual(selected, ['firmware-1', 'firmware-1']);
+});
+
+test('Catalog renders firmware metadata columns and row actions only when mutations are supported', async () => {
   const { applyDiscoveredEndpoints } = await server.ssrLoadModule('/src/api/endpoints.ts');
   applyDiscoveredEndpoints([{ type: 'owfms', uri: 'https://fms.example' }]);
 
-  const markup = await renderFirmwarePage('/firmware?tab=catalog');
-  const columns = [...markup.matchAll(/<th\b[^>]*>([^<]+)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(columns, [
+  window._env_.VITE_FMS_FLAVOR = 'owfms';
+  const legacyMarkup = await renderFirmwarePage('/firmware?tab=catalog');
+  const legacyColumns = [...legacyMarkup.matchAll(/<th\b[^>]*>([^<]+)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(legacyColumns, [
+    'Device Type', 'Platform', 'Revision', 'Release', 'Channel / Latest', 'Image Date', 'Size',
+  ]);
+
+  window._env_.VITE_FMS_FLAVOR = 'mango-fms';
+  const mangoMarkup = await renderFirmwarePage('/firmware?tab=catalog');
+  const mangoColumns = [...mangoMarkup.matchAll(/<th\b[^>]*>([^<]+)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(mangoColumns, [
     'Device Type', 'Platform', 'Revision', 'Release', 'Channel / Latest', 'Image Date', 'Size', 'Actions',
   ]);
 });
