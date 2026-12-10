@@ -16,7 +16,14 @@ export const queryClient = new QueryClient({
  * Called upon logout, session restoration failure, or authentication identity switch
  * to guarantee zero cache retention of permission-sensitive data.
  */
-export const clearAuthenticatedQueryCache = (): void => {
-  queryClient.clear();
+export const clearAuthenticatedQueryCache = (preserveDashboard = false): void => {
+  if (preserveDashboard) {
+    queryClient.removeQueries({ predicate: ({ queryKey: [family] }) =>
+      family !== 'dashboard-summary' && family !== 'dashboard-property-tree',
+    });
+    queryClient.getMutationCache().clear();
+  } else {
+    queryClient.clear();
+  }
 };
 

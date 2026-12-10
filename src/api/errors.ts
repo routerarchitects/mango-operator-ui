@@ -17,6 +17,31 @@ const stripErrorCodePrefix = (message: string): string =>
   message.replace(/^\s*\d+\s*:\s*/, '').trim();
 
 /**
+ * Returns true when an API failure represents an authentication or authorization denial (401/403).
+ */
+export const isAuthorizationError = (error: unknown): boolean => {
+  if (!isAxiosError(error)) return false;
+  const status = error.response?.status;
+  return status === 401 || status === 403;
+};
+
+/** Returns true when the requested API resource no longer exists. */
+export const isNotFoundError = (error: unknown): boolean =>
+  isAxiosError(error) && error.response?.status === 404;
+
+export const scopeAccessFailure = (error: unknown): 'denied' | 'missing' | undefined => {
+  if (isAuthorizationError(error)) return 'denied';
+  if (isNotFoundError(error)) return 'missing';
+  return undefined;
+};
+
+export const isTransientApiError = (error: unknown): boolean =>
+  isAxiosError(error) && (!error.response || error.response.status >= 500);
+
+export const retryScopeRequest = (failureCount: number, error: unknown): boolean =>
+  failureCount < 1 && isTransientApiError(error);
+
+/**
  * Standardized OpenWiFi & Mango error message extractor.
  * Gracefully parses backend responses from OWGW, OWPROV, and OWSEC.
  * Directly extracts and surfaces real error reasons (e.g., Access denied, Network error, Server error).

@@ -24,6 +24,7 @@ import type {
   DeviceNote,
 } from '@/types/device';
 import { normalizePlatformDeviceType } from '@/types/device';
+import type { PropertyMapResponse, ScopedDevicesFilters, ScopedDevicesResponse } from './properties';
 
 
 export { normalizeSerial } from './serial';
@@ -126,6 +127,82 @@ export interface DeviceRealtimeEvent {
   sanity?: number;
 }
 
+interface PendingDevicePatch {
+  connected?: boolean;
+  connectionIp?: string;
+  firmware?: string;
+  connectionAt?: number;
+  memoryUsedPct?: number;
+  load?: number;
+  stateAt?: number;
+  sanity?: number;
+  hasSanity?: boolean;
+  healthAt?: number;
+  lastContact?: number;
+}
+
+const DEVICE_EVENT_FLUSH_INTERVAL_MS = 500;
+const MAX_PENDING_DEVICE_PATCHES = 5000;
+
+const mergeRealtimeEvent = (
+  current: PendingDevicePatch | undefined,
+  event: DeviceRealtimeEvent
+): PendingDevicePatch => {
+  const next = { ...(current || {}) };
+  const timestamp = Number.isFinite(event.timestamp) ? event.timestamp : Date.now();
+
+  if (event.type === 'connection' && timestamp >= (next.connectionAt || 0)) {
+    next.connectionAt = timestamp;
+    if (typeof event.connected === 'boolean') next.connected = event.connected;
+    if (event.connectionIp) next.connectionIp = event.connectionIp;
+    if (event.firmware) next.firmware = event.firmware;
+  } else if (event.type === 'state' && timestamp >= (next.stateAt || 0)) {
+    next.stateAt = timestamp;
+    if (typeof event.memoryPct === 'number') next.memoryUsedPct = Math.round(event.memoryPct);
+    if (Array.isArray(event.load) && event.load.length > 0) next.load = event.load[0];
+  } else if (event.type === 'healthcheck' && timestamp >= (next.healthAt || 0)) {
+    next.healthAt = timestamp;
+    next.hasSanity = true;
+    next.sanity = typeof event.sanity === 'number' ? event.sanity : undefined;
+  }
+
+  next.lastContact = Math.max(next.lastContact || 0, timestamp);
+  return next;
+};
+
+const updatePropertyMapNodes = (
+  nodes: PropertyMapResponse['nodes'],
+  patches: Map<string, PendingDevicePatch>
+): PropertyMapResponse['nodes'] => {
+  let listChanged = false;
+  const updated = nodes.map((node) => {
+    let devicesChanged = false;
+    const devices = node.devices.map((device) => {
+      const patch = patches.get(normalizeSerial(device.serialNumber));
+      if (!patch) return device;
+
+      const availability = typeof patch.connected === 'boolean'
+        ? patch.connected ? 'online' as const : 'offline' as const
+        : device.availability;
+      const sanity = patch.hasSanity ? patch.sanity : device.sanity;
+      if (availability === device.availability && sanity === device.sanity) return device;
+
+      devicesChanged = true;
+      return { ...device, availability, sanity };
+    });
+    const children = updatePropertyMapNodes(node.children, patches);
+    if (!devicesChanged && children === node.children) return node;
+
+    listChanged = true;
+    return {
+      ...node,
+      devices: devicesChanged ? devices : node.devices,
+      children,
+    };
+  });
+  return listChanged ? updated : nodes;
+};
+
 /**
  * Real-time event stream hook for active viewport devices.
  * Connects to MDU backend WebSocket stream (/api/v1/ws) using the OpenWiFi production protocol:
@@ -138,8 +215,9 @@ export const useDeviceEventsStream = (serials: string[]) => {
   const socketRef = useRef<WebSocket | null>(null);
   const isAuthenticatedRef = useRef(false);
   const reconnectTimeoutRef = useRef<number | null>(null);
+  const propertyRefreshTimeoutRef = useRef<number | null>(null);
+  const attentionRefreshTimeoutRef = useRef<number | null>(null);
   const serialsRef = useRef(serials);
-  serialsRef.current = serials;
 
   const serialsKey = useMemo(() => serials.slice().sort().join(','), [serials]);
 
@@ -147,12 +225,16 @@ export const useDeviceEventsStream = (serials: string[]) => {
   const token =
     sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
 
+  useEffect(() => {
+    serialsRef.current = serials;
+  }, [serials, serialsKey]);
+
   // Update active viewport serials over the open WebSocket when serials change.
   // Sends empty array [] when viewport is empty to unsubscribe all devices.
   useEffect(() => {
     const ws = socketRef.current;
     if (ws && ws.readyState === WebSocket.OPEN && isAuthenticatedRef.current) {
-      ws.send(JSON.stringify({ serials }));
+      ws.send(JSON.stringify({ serials: serialsRef.current }));
     }
   }, [serialsKey]);
 
@@ -162,6 +244,184 @@ export const useDeviceEventsStream = (serials: string[]) => {
     }
 
     let isDisposed = false;
+    let flushTimeout: number | null = null;
+    let propertyRefreshInFlight = false;
+    let propertyRefreshPending = false;
+    let attentionRefreshInFlight = false;
+    let attentionRefreshPending = false;
+    const pendingPatches = new Map<string, PendingDevicePatch>();
+
+    const invalidatePropertyQueries = async () => {
+      if (propertyRefreshInFlight) {
+        propertyRefreshPending = true;
+        return;
+      }
+      propertyRefreshInFlight = true;
+      try {
+        await Promise.all([
+          queryClient.invalidateQueries(
+            { queryKey: ['property-portfolio'], refetchType: 'active' },
+            { cancelRefetch: false }
+          ),
+          queryClient.invalidateQueries(
+            { queryKey: ['scope-overview'], refetchType: 'active' },
+            { cancelRefetch: false }
+          ),
+          queryClient.invalidateQueries(
+            { queryKey: ['scope-devices'], refetchType: 'active' },
+            { cancelRefetch: false }
+          ),
+        ]);
+      } finally {
+        propertyRefreshInFlight = false;
+        if (propertyRefreshPending && !isDisposed) {
+          propertyRefreshPending = false;
+          void invalidatePropertyQueries();
+        }
+      }
+    };
+
+    const invalidateAttentionQueries = async () => {
+      if (attentionRefreshInFlight) {
+        attentionRefreshPending = true;
+        return;
+      }
+      attentionRefreshInFlight = true;
+      try {
+        await queryClient.invalidateQueries(
+          {
+            predicate: (query) => {
+              if (query.queryKey[0] !== 'scope-devices') return false;
+              const filters = query.queryKey[3] as ScopedDevicesFilters | undefined;
+              return Boolean(filters?.attention);
+            },
+            refetchType: 'active',
+          },
+          { cancelRefetch: false }
+        );
+      } finally {
+        attentionRefreshInFlight = false;
+        if (attentionRefreshPending && !isDisposed) {
+          attentionRefreshPending = false;
+          void invalidateAttentionQueries();
+        }
+      }
+    };
+
+    const schedulePropertyRefresh = () => {
+      if (propertyRefreshTimeoutRef.current !== null) return;
+      propertyRefreshTimeoutRef.current = window.setTimeout(() => {
+        propertyRefreshTimeoutRef.current = null;
+        if (isDisposed) return;
+        void invalidatePropertyQueries();
+      }, 750);
+    };
+
+    const scheduleAttentionDevicesRefresh = () => {
+      if (attentionRefreshTimeoutRef.current !== null) return;
+      attentionRefreshTimeoutRef.current = window.setTimeout(() => {
+        attentionRefreshTimeoutRef.current = null;
+        if (isDisposed) return;
+        void invalidateAttentionQueries();
+      }, 750);
+    };
+
+    const flushPendingPatches = () => {
+      flushTimeout = null;
+      if (isDisposed || pendingPatches.size === 0) return;
+      const patches = new Map(pendingPatches);
+      pendingPatches.clear();
+
+      queryClient.setQueriesData<PaginatedFleetResponse>(
+        { queryKey: ['paginated-fleet-devices'] },
+        (old) => {
+          if (!old?.devices) return old;
+          let changed = false;
+          const devices = old.devices.map((device) => {
+            const patch = patches.get(normalizeSerial(device.serialNumber));
+            if (!patch) return device;
+            changed = true;
+            return {
+              ...device,
+              ...(typeof patch.connected === 'boolean' ? { connected: patch.connected } : {}),
+              ...(patch.connectionIp ? { ipAddress: patch.connectionIp } : {}),
+              ...(patch.firmware ? { firmware: patch.firmware } : {}),
+              ...(typeof patch.memoryUsedPct === 'number' ? { memoryUsedPct: patch.memoryUsedPct } : {}),
+              ...(typeof patch.load === 'number' ? { load: patch.load } : {}),
+              ...(patch.hasSanity ? { sanity: patch.sanity } : {}),
+              ...(patch.lastContact ? { lastContact: patch.lastContact } : {}),
+            };
+          });
+          return changed ? { ...old, devices } : old;
+        }
+      );
+
+      queryClient.setQueriesData<UnifiedFleetDevice | null>(
+        { predicate: (query) => query.queryKey[0] === 'single-device-overview' },
+        (old) => {
+          if (!old) return old;
+          const patch = patches.get(normalizeSerial(old.serialNumber));
+          if (!patch) return old;
+          return {
+            ...old,
+            ...(typeof patch.connected === 'boolean' ? { connected: patch.connected } : {}),
+            ...(patch.connectionIp ? { ipAddress: patch.connectionIp } : {}),
+            ...(patch.firmware ? { firmware: patch.firmware } : {}),
+            ...(typeof patch.memoryUsedPct === 'number' ? { memoryUsedPct: patch.memoryUsedPct } : {}),
+            ...(typeof patch.load === 'number' ? { load: patch.load } : {}),
+            ...(patch.hasSanity ? { sanity: patch.sanity } : {}),
+            ...(patch.lastContact ? {
+              lastContact: patch.lastContact,
+              lastContactTimestamp: patch.lastContact,
+            } : {}),
+          };
+        }
+      );
+
+      queryClient.setQueriesData<ScopedDevicesResponse>(
+        {
+          predicate: (query) => {
+            const filters = query.queryKey[3] as ScopedDevicesFilters | undefined;
+            return query.queryKey[0] === 'scope-devices' &&
+              query.state.status === 'success' &&
+              !filters?.availability &&
+              !filters?.attention;
+          },
+        },
+        (old) => {
+          if (!old?.devices) return old;
+          let changed = false;
+          const devices = old.devices.map((device) => {
+            const patch = patches.get(normalizeSerial(device.serialNumber));
+            if (!patch) return device;
+            changed = true;
+            return {
+              ...device,
+              ...(typeof patch.connected === 'boolean' ? {
+                connected: patch.connected,
+                availability: patch.connected ? 'online' as const : 'offline' as const,
+              } : {}),
+              ...(patch.connectionIp ? { ipAddress: patch.connectionIp } : {}),
+              ...(patch.firmware ? { firmware: patch.firmware } : {}),
+              ...(patch.hasSanity ? { sanity: patch.sanity } : {}),
+              ...(patch.lastContact ? { lastContact: patch.lastContact } : {}),
+            };
+          });
+          return changed ? { ...old, devices } : old;
+        }
+      );
+
+      queryClient.setQueryData<PropertyMapResponse>(['property-map'], (old) => {
+        if (!old?.nodes) return old;
+        const nodes = updatePropertyMapNodes(old.nodes, patches);
+        return nodes === old.nodes ? old : { ...old, nodes };
+      });
+    };
+
+    const schedulePatchFlush = () => {
+      if (flushTimeout !== null) return;
+      flushTimeout = window.setTimeout(flushPendingPatches, DEVICE_EVENT_FLUSH_INTERVAL_MS);
+    };
 
     const connectWebSocket = () => {
       if (isDisposed) return;
@@ -189,6 +449,14 @@ export const useDeviceEventsStream = (serials: string[]) => {
             isAuthenticatedRef.current = true;
             // Send current viewport serials (sends [] if viewport has no devices)
             ws.send(JSON.stringify({ serials: serialsRef.current }));
+            // Reconcile authoritative state on initial connect and reconnect
+            queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
+            queryClient.invalidateQueries({ queryKey: ['scope-overview'] });
+            queryClient.invalidateQueries({ queryKey: ['scope-devices'] });
+            void queryClient.invalidateQueries(
+              { queryKey: ['property-map'], refetchType: 'active' },
+              { cancelRefetch: false }
+            );
             return;
           }
 
@@ -197,59 +465,22 @@ export const useDeviceEventsStream = (serials: string[]) => {
 
           const event = data as DeviceRealtimeEvent;
           const normEventSerial = normalizeSerial(event.serialNumber);
+          pendingPatches.set(normEventSerial, mergeRealtimeEvent(pendingPatches.get(normEventSerial), event));
+          if (pendingPatches.size >= MAX_PENDING_DEVICE_PATCHES) {
+            if (flushTimeout !== null) window.clearTimeout(flushTimeout);
+            flushPendingPatches();
+            schedulePropertyRefresh();
+          } else {
+            schedulePatchFlush();
+          }
 
-          queryClient.setQueriesData<PaginatedFleetResponse>(
-            { queryKey: ['paginated-fleet-devices'] },
-            (old) => {
-              if (!old?.devices) return old;
-
-              const updatedDevices = old.devices.map((dev) => {
-                if (normalizeSerial(dev.serialNumber) !== normEventSerial) {
-                  return dev;
-                }
-
-                const copy = { ...dev };
-                if (event.type === 'connection') {
-                  if (typeof event.connected === 'boolean') {
-                    copy.connected = event.connected;
-                  }
-                  if (event.connectionIp) {
-                    copy.ipAddress = event.connectionIp;
-                  }
-                  if (event.firmware) {
-                    copy.firmware = event.firmware;
-                  }
-                  if (event.timestamp) {
-                    copy.lastContact = event.timestamp;
-                  }
-                } else if (event.type === 'state') {
-                  if (typeof event.memoryPct === 'number') {
-                    copy.memoryUsedPct = Math.round(event.memoryPct);
-                  }
-                  if (Array.isArray(event.load) && event.load.length > 0) {
-                    copy.load = event.load[0];
-                  }
-                  if (event.timestamp) {
-                    copy.lastContact = event.timestamp;
-                  }
-                } else if (event.type === 'healthcheck') {
-                  if (typeof event.sanity === 'number') {
-                    copy.sanity = event.sanity;
-                  }
-                  if (event.timestamp) {
-                    copy.lastContact = event.timestamp;
-                  }
-                }
-
-                return copy;
-              });
-
-              return {
-                ...old,
-                devices: updatedDevices,
-              };
-            }
-          );
+          // Property aggregates depend only on current connection availability;
+          // attention-filtered device lists also depend on healthcheck sanity.
+          if (event.type === 'connection') {
+            schedulePropertyRefresh();
+          } else if (event.type === 'healthcheck') {
+            scheduleAttentionDevicesRefresh();
+          }
         } catch (err) {
           console.debug('Failed to parse incoming WebSocket device event:', err);
         }
@@ -276,13 +507,26 @@ export const useDeviceEventsStream = (serials: string[]) => {
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }
+      if (propertyRefreshTimeoutRef.current !== null) {
+        clearTimeout(propertyRefreshTimeoutRef.current);
+        propertyRefreshTimeoutRef.current = null;
+      }
+      if (attentionRefreshTimeoutRef.current !== null) {
+        clearTimeout(attentionRefreshTimeoutRef.current);
+        attentionRefreshTimeoutRef.current = null;
+      }
+      if (flushTimeout !== null) {
+        clearTimeout(flushTimeout);
+        flushTimeout = null;
+      }
+      pendingPatches.clear();
       if (socketRef.current) {
         socketRef.current.close();
         socketRef.current = null;
       }
       isAuthenticatedRef.current = false;
     };
-  }, [mduBaseUrl, token]);
+  }, [mduBaseUrl, queryClient, token]);
 };
 
 export interface FleetDevicesResponse {
