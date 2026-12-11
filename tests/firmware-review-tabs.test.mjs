@@ -34,19 +34,24 @@ const stripStyleElements = (markup) => {
   return out;
 };
 
-function setup(t, flavor, url, respond) {
+function setup(t, flavor, url, respond, respondProv) {
   const load = createSourceLoader({ runtimeEnv: {
     VITE_FMS_FLAVOR: flavor,
     VITE_UCENTRALFMS_URL: 'https://fms.example.test',
+    ...(respondProv && { VITE_UCENTRALPROV_URL: 'https://prov.example.test' }),
   } });
-  const { axiosFms } = load('api/client');
-  axiosFms.defaults.headers.common.Authorization = 'Bearer test-token';
-  axiosFms.defaults.adapter = async (config) => {
-    const { data, status = 200 } = respond(config, new URL(axiosFms.getUri(config)));
-    const response = { config, data, status, headers: {} };
-    if (status >= 400) throw new AxiosError(`Status ${status}`, undefined, config, undefined, response);
-    return response;
+  const { axiosFms, axiosProv } = load('api/client');
+  const mockApi = (client, respondWith) => {
+    client.defaults.headers.common.Authorization = 'Bearer test-token';
+    client.defaults.adapter = async (config) => {
+      const { data, status = 200 } = respondWith(config, new URL(client.getUri(config)));
+      const response = { config, data, status, headers: {} };
+      if (status >= 400) throw new AxiosError(`Status ${status}`, undefined, config, undefined, response);
+      return response;
+    };
   };
+  mockApi(axiosFms, respond);
+  if (respondProv) mockApi(axiosProv, respondProv);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, gcTime: Infinity } } });
   t.after(() => client.clear());
   const { system } = load('theme');
@@ -112,6 +117,50 @@ test('Firmware Report retries during Mango FMS bootstrap and renders results aft
   assert.match(render(), /Total Devices<\/dt><dd[^>]*>0</);
   assert.doesNotMatch(render(), /bootstrap in progress|Known Non-Latest Firmware: 100%/);
   assert.equal(query.options.refetchInterval(query), false);
+});
+
+test('Firmware Report shows Venue names, distinguishes duplicates, and keeps unresolved IDs', async (t) => {
+  const lookups = [];
+  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => ({
+    data: {
+      snapshot: 1735000000,
+      numberOfDevices: 11,
+      venues: [
+        { tag: 'venue-lounge', value: 5 },
+        { tag: 'venue-east', value: 1 },
+        { tag: 'venue-west', value: 1 },
+        { tag: 'venue-missing', value: 3 },
+        { tag: 'unassigned', value: 1 },
+      ],
+    },
+  }), ({ url }) => {
+    lookups.push(url);
+    if (url === 'venue') {
+      return { data: { venues: [
+        { id: 'venue-lounge', name: 'Guest Lounge', entity: 'east' },
+        { id: 'venue-east', name: 'Main Lobby', entity: 'east' },
+        { id: 'venue-west', name: 'Main Lobby', entity: 'west' },
+      ] } };
+    }
+    assert.equal(url, 'entity');
+    return { data: { entities: [
+      { id: 'east', name: 'Riverside Hotel' },
+      { id: 'west', name: 'Airport Hotel' },
+    ] } };
+  });
+  await loadQueries();
+  await loadQueries();
+  await loadQueries();
+
+  const table = render().match(/<table[^>]+aria-label="Venues"[^]*?<\/table>/)?.[0];
+  assert.ok(table);
+  assert.match(table, />Guest Lounge<\/td>/);
+  assert.match(table, />Main Lobby · Riverside Hotel<\/td>/);
+  assert.match(table, />Main Lobby · Airport Hotel<\/td>/);
+  assert.match(table, />venue-missing<\/td>[^]*?>3<\/td>/);
+  assert.match(table, />Unassigned<\/td>/);
+  assert.doesNotMatch(table, />venue-(lounge|east|west)<\/td>/);
+  assert.deepEqual(lookups, ['venue', 'entity']);
 });
 
 test('Firmware Report explains when an older Mango FMS backend returns 404', async (t) => {

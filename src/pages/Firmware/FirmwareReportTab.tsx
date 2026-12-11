@@ -12,12 +12,14 @@ import {
   Text,
   VStack,
 } from '@chakra-ui/react';
+import { isProvAvailable } from '@/api/endpoints';
 import { getApiErrorMessage } from '@/api/errors';
 import { getFmsCapabilities } from '@/api/fms/capabilities';
 import { useDeviceReport } from '@/api/fms/devices';
 import { hasFmsResponseStatus, isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { normalizeFmsPlatform } from '@/api/fms/normalization';
 import type { FmsReportCount } from '@/api/fms/types';
+import { useGetEntities, useGetVenues } from '@/api/users';
 import { Icon, type IconName } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { formatFirmwarePlatform } from './firmwareFormat';
@@ -64,6 +66,27 @@ const cardProps = {
 export const FirmwareReportTab = () => {
   const { data, error, isError, isPending, isFetching, refetch } = useDeviceReport();
   const legacyReport = getFmsCapabilities().flavor === 'owfms';
+  const venueRows = data?.venues ?? [];
+  const canResolveVenues = venueRows.some(({ tag }) => tag !== 'unassigned') && isProvAvailable();
+  const { data: venues = [] } = useGetVenues(canResolveVenues);
+  const venuesById = new Map(venues.map((venue) => [venue.id, venue]));
+  const venueNameCounts = new Map<string, number>();
+  for (const { tag } of venueRows) {
+    const name = venuesById.get(tag)?.name?.trim();
+    if (name) venueNameCounts.set(name, (venueNameCounts.get(name) ?? 0) + 1);
+  }
+  const hasDuplicateVenueNames = [...venueNameCounts.values()].some((count) => count > 1);
+  const { data: entities = [] } = useGetEntities(canResolveVenues && hasDuplicateVenueNames);
+  const entitiesById = new Map(entities.map((entity) => [entity.id, entity]));
+
+  const formatVenue = (tag: string) => {
+    if (tag === 'unassigned') return 'Unassigned';
+    const venue = venuesById.get(tag);
+    const name = venue?.name?.trim();
+    if (!name) return tag;
+    const entityName = venue && entitiesById.get(venue.entity)?.name?.trim();
+    return (venueNameCounts.get(name) ?? 0) > 1 && entityName ? `${name} · ${entityName}` : name;
+  };
 
   if (!legacyReport && isFmsBootstrapPendingError(error)) {
     return (
@@ -234,7 +257,7 @@ export const FirmwareReportTab = () => {
       accentBg: '#eff6ff',
       accentColor: '#1d4ed8',
       barColor: themeColors.brand.accent,
-      formatTag: (tag) => tag === 'unassigned' ? 'Unassigned' : tag,
+      formatTag: formatVenue,
       rows: data.venues,
     });
   }
