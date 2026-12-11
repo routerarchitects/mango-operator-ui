@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { Box, Button, Flex, Heading, SimpleGrid, Table, Text, VStack } from '@chakra-ui/react';
-import { useGetAvailableFirmware } from '@/api/fms/catalog';
+import { Badge, Box, Button, Flex, Heading, HStack, SimpleGrid, Table, Text, VStack } from '@chakra-ui/react';
+import { getFmsCapabilities } from '@/api/fms/capabilities';
+import { isLegacyReleaseCandidate, useGetFirmwareByRevision } from '@/api/fms/catalog';
 import {
   normalizeFmsSerial,
   useDeviceRevisionHistory,
@@ -18,15 +19,6 @@ import { FirmwareAgeBadge } from '../../common/FirmwareAgeBadge';
 import { DeviceFirmwareUpgradeModal } from '../modals/DeviceFirmwareUpgradeModal';
 
 const HISTORY_PAGE_SIZE = 25;
-
-const toEpochSeconds = (value?: number | string): number | undefined => {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value === 'string' && value.trim()) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-};
 
 function FirmwareCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -121,12 +113,21 @@ export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
   const endpointMissing = isFmsEndpointMissing();
   const serialNumber = normalizeFmsSerial(device.serialNumber);
   const ageQuery = useFleetFirmwareAge([serialNumber]);
-  const availableFirmwares = useGetAvailableFirmware(endpointMissing ? undefined : device.deviceType);
   const age = ageQuery.data?.[serialNumber];
   const runningRevision = device.firmware ? getRevision(device.firmware) : undefined;
-  const currentFirmwareDate = runningRevision
-    ? toEpochSeconds(availableFirmwares.data?.find((fw) => fw.revision === runningRevision)?.imageDate)
+  const isLegacyFlavor = getFmsCapabilities().flavor === 'owfms';
+  const currentFirmwareQuery = useGetFirmwareByRevision(
+    device.deviceType,
+    runningRevision,
+    !endpointMissing && !isLegacyFlavor,
+  );
+  const derivedFirmwareDate = age?.ageKnown && age.latestImageDate !== undefined && age.ageSeconds !== undefined
+    ? Math.max(0, age.latestImageDate - age.ageSeconds)
     : undefined;
+  const currentFirmwareDate = currentFirmwareQuery.data?.imageDate ?? derivedFirmwareDate;
+  const runningIsRc = isLegacyFlavor
+    ? (runningRevision ? isLegacyReleaseCandidate(runningRevision) : undefined)
+    : currentFirmwareQuery.data?.isRC;
 
   if (endpointMissing) {
     return (
@@ -152,6 +153,21 @@ export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
             <Text role="status" fontSize="13px">Loading firmware age…</Text>
           )}
           <SimpleGrid as="dl" columns={{ base: 1, md: 2 }} gap={3}>
+            <FirmwareField label="Running firmware">
+              <HStack gap={2} flexWrap="wrap">
+                <Text as="span">{device.firmware || '—'}</Text>
+                {ageQuery.isSuccess && (
+                  <Badge size="sm" variant="subtle" colorPalette={age?.ageKnown ? 'green' : 'gray'}>
+                    {age?.ageKnown ? 'In Catalog' : 'Not in Catalog'}
+                  </Badge>
+                )}
+                {runningIsRc !== undefined && (
+                  <Badge size="sm" variant="subtle" colorPalette={runningIsRc ? 'purple' : 'blue'}>
+                    {runningIsRc ? 'RC' : 'Release'}
+                  </Badge>
+                )}
+              </HStack>
+            </FirmwareField>
             <FirmwareField label="Running revision">{runningRevision || '—'}</FirmwareField>
             <FirmwareField label="Current firmware date">{formatEpochSeconds(currentFirmwareDate)}</FirmwareField>
             <FirmwareField label="Latest revision">{age?.latestRevision || '—'}</FirmwareField>

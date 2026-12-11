@@ -66,11 +66,12 @@ test('legacy RC-only catalog pages skip stable rows and use a candidate lookahea
     const first = await getFirmwaresPage({ deviceType: filter, rcOnly: true, limit: 2 });
     assert.deepEqual(first.items.map(({ id, isRC }) => [id, isRC]), [['3', true], ['4', true]]);
     assert.deepEqual([first.offset, first.limit, first.total, first.hasMore], [0, 2, undefined, true]);
-    assert.ok(offsets.length > 1, 'the first source page has no candidates');
+    assert.deepEqual(offsets, [0]);
 
     const last = await getFirmwaresPage({ deviceType: filter, rcOnly: true, limit: 2, offset: 2 });
     assert.deepEqual(last.items.map(({ id, platform }) => [id, platform]), [['6', 'ap'], ['7', 'ap']]);
     assert.deepEqual([last.offset, last.limit, last.hasMore], [2, 2, false]);
+    assert.deepEqual(offsets, [0]);
 
     const unfiltered = await getFirmwaresPage({ deviceType: filter, limit: 2, offset: 2 });
     assert.deepEqual(unfiltered.items.map(({ isRC }) => isRC), [true, true]);
@@ -417,4 +418,160 @@ test('legacy available-firmware lookup finishes pagination and propagates failed
   assert.equal(result[502].id, '502');
   fail = true;
   await assert.rejects(getAvailableFirmwares('edgecore_eap101'), { status: 503 });
+});
+
+test('S3 catalog sync falls back to catalog invalidation when initial timestamp fails or confirmation times out', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  t.after(() => client.clear());
+
+  let failInitialTimestamp = true;
+  let observeCompletion;
+  let mutation;
+  const polling = [];
+  const load = loadFms('owfms', ({ method, url }) => {
+    if (method === 'get' && url === 'firmwares?updateTimeOnly=true') {
+      polling.shift()?.();
+      if (failInitialTimestamp) return { status: 503 };
+      return { data: { lastUpdateTime: 100 } };
+    }
+    if (method === 'put' && url === 'firmwares?update=true') return { data: {} };
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  }, {
+    useQueryClient: () => client,
+    useMutation: (options) => {
+      mutation ??= new MutationObserver(client, options);
+      return mutation.getCurrentResult();
+    },
+    useQuery: (options) => {
+      observeCompletion ??= new QueryObserver(client, options);
+      observeCompletion.setOptions(options);
+      return observeCompletion.getCurrentResult();
+    },
+  });
+
+  const key = ['available-firmware', 'page'];
+  client.setQueryData(key, { items: [] });
+
+  const { useSyncS3Catalog } = load('fms/catalog');
+  useSyncS3Catalog();
+  await mutation.mutate();
+  const missingInitial = useSyncS3Catalog();
+  assert.equal(missingInitial.isSuccess, true);
+  assert.equal(missingInitial.catalogUpdated, false);
+  assert.equal(client.getQueryState(key).isInvalidated, true);
+
+  // Reset invalidation and test confirmation timeout
+  client.setQueryData(key, { items: [] });
+  assert.equal(client.getQueryState(key).isInvalidated, false);
+  failInitialTimestamp = false;
+  await mutation.mutate();
+  useSyncS3Catalog();
+  const unsubscribe = observeCompletion.subscribe(() => {});
+  try {
+    await new Promise(setImmediate);
+    for (let i = 0; i < 30; i += 1) {
+      t.mock.timers.tick(2_000);
+      await Promise.resolve();
+      await new Promise(setImmediate);
+    }
+    assert.equal(useSyncS3Catalog().catalogUpdated, false);
+    assert.equal(client.getQueryState(key).isInvalidated, true);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('fleet revisions hook exposes bootstrap pending and recovers automatically', async () => {
+  let isReady = false;
+  let query;
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  const load = loadFms('mango-fms', () => (
+    isReady
+      ? { data: { devices: [{ serialNumber: '001122aabbcc', revision: 'r1', upgraded: 1735000000 }], total: 1, limit: 25, offset: 0, hasMore: false } }
+      : { status: 503 }
+  ), {
+    useQuery: (options) => {
+      query = options;
+      return new QueryObserver(client, options);
+    },
+  });
+  try {
+    const observer = load('fms/devices').useFleetRevisions('currentList', { limit: 25, offset: 0 });
+    const initial = await observer.refetch();
+    assert.equal(initial.isError, true);
+    assert.equal(load('fms/errors').isFmsBootstrapPendingError(initial.error), true);
+    const cacheEntry = client.getQueryCache().find({ queryKey: query.queryKey });
+    assert.ok(query.refetchInterval(cacheEntry) > 0);
+    isReady = true;
+    const next = await observer.refetch();
+    assert.equal(next.data.devices.length, 1);
+    assert.equal(query.refetchInterval(cacheEntry), false);
+  } finally {
+    client.clear();
+  }
+});
+
+test('uploading a newer firmware invalidates firmware-age and device-report queries', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const load = loadFms('mango-fms', ({ method }) => (
+    method === 'post' ? { data: { id: 'fw-new', deviceType: 'eap101', revision: '2.0' } } : { data: {} }
+  ), {
+    useQueryClient: () => client,
+    useMutation: (options) => client.getMutationCache().build(client, options),
+  });
+  try {
+    const ageKey = ['fms', 'firmware-age', 'fleet', ['001122aabbcc']];
+    const reportKey = ['fms', 'device-report'];
+    client.setQueryData(ageKey, { '001122aabbcc': { status: 'latest', ageKnown: true } });
+    client.setQueryData(reportKey, { numberOfDevices: 1 });
+    await load('fms/catalog').useUploadFirmware().execute({ deviceType: 'eap101', revision: '2.0' });
+    assert.equal(client.getQueryState(ageKey).isInvalidated, true);
+    assert.equal(client.getQueryState(reportKey).isInvalidated, true);
+  } finally {
+    client.clear();
+  }
+});
+
+test('legacy RC pagination scans in large batches and reuses cached cursor across pages', async () => {
+  const requests = [];
+  const totalRecords = 1200;
+  const load = loadFms('owfms', ({ params }) => {
+    requests.push({ limit: params.limit, offset: params.offset });
+    const batch = [];
+    for (let i = params.offset; i < Math.min(totalRecords, params.offset + params.limit); i += 1) {
+      // Sparse RCs: every 30th record is an RC (40 RCs total across 1200 records)
+      const isRc = i % 30 === 0;
+      batch.push({
+        id: `fw-${i}`,
+        deviceType: 'eap101',
+        revision: isRc ? `openwrt/TIP-v${i}` : `openwrt/rel-${i}`,
+        platform: 'ap',
+      });
+    }
+    return { data: { firmwares: batch } };
+  });
+
+  const { getFirmwaresPage } = load('fms/catalog');
+  const page1 = await getFirmwaresPage({ rcOnly: true, limit: 25, offset: 0 });
+  assert.equal(page1.items.length, 25);
+  assert.equal(page1.hasMore, true);
+  assert.deepEqual(requests, [
+    { limit: 500, offset: 0 },
+    { limit: 500, offset: 500 },
+  ]);
+
+  const page2 = await getFirmwaresPage({ rcOnly: true, limit: 25, offset: 25 });
+  assert.equal(page2.items.length, 15);
+  assert.equal(page2.hasMore, false);
+  // Resumed from offset 1000 without restarting from offset 0
+  assert.deepEqual(requests, [
+    { limit: 500, offset: 0 },
+    { limit: 500, offset: 500 },
+    { limit: 500, offset: 1000 },
+  ]);
 });

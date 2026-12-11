@@ -9,6 +9,7 @@ import type {
 
 export interface FirmwareListOptions extends FmsOffsetOptions {
   deviceType?: string;
+  revision?: string;
   rcOnly?: boolean;
 }
 
@@ -21,7 +22,7 @@ interface FirmwareListPayload extends Partial<FmsOffsetPage> {
   firmwares?: FirmwarePayload[];
 }
 
-const isLegacyReleaseCandidate = (revision: string): boolean => {
+export const isLegacyReleaseCandidate = (revision: string): boolean => {
   const tokens = revision.split('/');
   return tokens.length === 2 && tokens[1].trim().startsWith('TIP-v');
 };
@@ -35,18 +36,33 @@ const normalizeFirmware = (
   isRC: legacy ? isLegacyReleaseCandidate(firmware.revision) : firmware.isRC,
 });
 
+const LEGACY_RC_SCAN_BATCH_SIZE = 500;
+
+interface LegacyRcScanCacheEntry {
+  items: FirmwareItem[];
+  nextSourceOffset: number;
+  done: boolean;
+}
+
+const legacyRcScanCache = new Map<string, LegacyRcScanCacheEntry>();
+
 const getLegacyReleaseCandidatesPage = async (
   deviceType: string | undefined,
   { limit, offset }: Required<FmsOffsetOptions>,
   signal?: AbortSignal,
 ): Promise<FirmwareListPage> => {
-  const items: FirmwareItem[] = [];
-  let skipped = 0;
+  const key = deviceType?.trim() ?? '';
+  let entry = legacyRcScanCache.get(key);
+  if (!entry) {
+    entry = { items: [], nextSourceOffset: 0, done: false };
+    legacyRcScanCache.set(key, entry);
+  }
 
-  // owfms applies rcOnly after its database LIMIT/OFFSET. Count candidates in the unfiltered pages.
-  for (let sourceOffset = 0; ; sourceOffset += limit) {
+  // owfms applies rcOnly after its database LIMIT/OFFSET. Scan in large batches and cache progress
+  // so subsequent pages resume from nextSourceOffset instead of restarting from offset 0.
+  while (!entry.done && entry.items.length <= offset + limit) {
     const { data } = await axiosFms.get<FirmwareListPayload>('firmwares', {
-      params: { deviceType, limit, offset: sourceOffset },
+      params: { deviceType, limit: LEGACY_RC_SCAN_BATCH_SIZE, offset: entry.nextSourceOffset },
       signal,
     }).catch((error: unknown) => {
       if (deviceType && hasFmsResponseStatus(error, 404)) return { data: { firmwares: [] } };
@@ -55,16 +71,20 @@ const getLegacyReleaseCandidatesPage = async (
     const sourceItems = data.firmwares ?? [];
     for (const firmware of sourceItems) {
       const item = normalizeFirmware(firmware, true);
-      if (!item.isRC) continue;
-      if (skipped < offset) {
-        skipped += 1;
-        continue;
-      }
-      if (items.length === limit) return { items, limit, offset, hasMore: true };
-      items.push(item);
+      if (item.isRC) entry.items.push(item);
     }
-    if (!sourceItems.length || sourceItems.length < limit) return { items, limit, offset, hasMore: false };
+    entry.nextSourceOffset += sourceItems.length;
+    if (sourceItems.length < LEGACY_RC_SCAN_BATCH_SIZE) {
+      entry.done = true;
+    }
   }
+
+  return {
+    items: entry.items.slice(offset, offset + limit),
+    limit,
+    offset,
+    hasMore: entry.items.length > offset + limit || !entry.done,
+  };
 };
 
 export const getFirmwaresPage = async (
@@ -307,11 +327,16 @@ export const useMergedDeviceTypeCatalog = (enabled = true) => {
 export const invalidateFirmwareCatalogQueries = (
   client: Pick<QueryClient, 'cancelQueries' | 'invalidateQueries'>
 ): void => {
+  legacyRcScanCache.clear();
   // A firmware mutation needs a new catalog snapshot even if a pre-mutation refresh is in flight.
   void client.cancelQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
   void client.cancelQueries({ queryKey: AVAILABLE_FIRMWARE_KEY });
+  void client.cancelQueries({ queryKey: ['fms', 'firmware-age'] });
+  void client.cancelQueries({ queryKey: ['fms', 'device-report'] });
   void client.invalidateQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
   void client.invalidateQueries({ queryKey: AVAILABLE_FIRMWARE_KEY });
+  void client.invalidateQueries({ queryKey: ['fms', 'firmware-age'] });
+  void client.invalidateQueries({ queryKey: ['fms', 'device-report'] });
 };
 
 export const uploadFirmware = async (payload: Record<string, unknown> | FormData): Promise<unknown> => {
@@ -400,6 +425,19 @@ export const useGetFirmwaresPage = (options: FirmwareListOptions = {}, enabled =
     enabled: enabled && !isFmsEndpointMissing(),
   });
 
+export const useGetFirmwareByRevision = (deviceType = '', revision = '', enabled = true) => {
+  const cleanType = deviceType.trim();
+  const cleanRevision = revision.trim();
+  return useQuery({
+    queryKey: [...AVAILABLE_FIRMWARE_KEY, 'by-revision', cleanType, cleanRevision],
+    queryFn: ({ signal }) => getFirmwaresPage(
+      { deviceType: cleanType, revision: cleanRevision, limit: 1, offset: 0 },
+      signal,
+    ).then((page) => page.items[0]),
+    enabled: enabled && Boolean(cleanType && cleanRevision) && !isFmsEndpointMissing(),
+  });
+};
+
 export const useGetFirmwareById = (id = '', enabled = true) => {
   const clean = id.trim();
   return useQuery({
@@ -427,7 +465,14 @@ export const useUpdateFirmwareMetadata = () => {
 
 export const useSyncS3Catalog = () => {
   const queryClient = useQueryClient();
-  const mutation = useMutation({ mutationFn: requestS3CatalogSync });
+  const mutation = useMutation({
+    mutationFn: requestS3CatalogSync,
+    onSuccess: (previousUpdate) => {
+      if (previousUpdate === undefined) {
+        invalidateFirmwareCatalogQueries(queryClient);
+      }
+    },
+  });
   const previousUpdate = mutation.data;
   const canCheckCatalog = mutation.isSuccess && previousUpdate !== undefined;
   const confirmation = useQuery({
@@ -436,7 +481,7 @@ export const useSyncS3Catalog = () => {
     queryFn: async ({ signal }) => {
       if (previousUpdate === undefined) return false;
       const updated = await waitForS3CatalogUpdate(previousUpdate, signal);
-      if (updated) invalidateFirmwareCatalogQueries(queryClient);
+      invalidateFirmwareCatalogQueries(queryClient);
       return updated;
     },
     gcTime: 0,

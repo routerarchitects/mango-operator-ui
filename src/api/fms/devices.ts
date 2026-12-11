@@ -260,6 +260,7 @@ export const useFleetRevisions = (
     queryKey: ['fms', 'fleet-revisions', list, options],
     queryFn: ({ signal }) => getFleetRevisions(list, options, signal),
     enabled: enabled && getFmsCapabilities().supportsFleetRevisions && !isFmsEndpointMissing(),
+    ...bootstrapQueryOptions,
   });
 };
 

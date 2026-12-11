@@ -18,17 +18,26 @@ globalThis.window = { _env_: { VITE_FMS_FLAVOR: 'owfms' } };
 const { default: theme } = await server.ssrLoadModule('/src/theme/index.ts');
 
 const stripStyleElements = (markup) => {
-  let result = '';
-  let cursor = 0;
-  while (cursor < markup.length) {
-    const start = markup.indexOf('<style', cursor);
-    if (start === -1) return result + markup.slice(cursor);
-    result += markup.slice(cursor, start);
-    const end = markup.indexOf('</style>', start);
-    if (end === -1) return result;
-    cursor = end + '</style>'.length;
+  let out = '';
+  let inStyle = false;
+  for (let i = 0; i < markup.length; i += 1) {
+    if (markup[i] === '<') {
+      const close = markup.indexOf('>', i);
+      if (close === -1) break;
+      const tag = markup.slice(i + 1, close).trim().toLowerCase();
+      if (tag === 'style' || tag.startsWith('style ') || tag.startsWith('style\t')) {
+        inStyle = true;
+      } else if (tag === '/style') {
+        inStyle = false;
+      } else if (!inStyle) {
+        out += markup.slice(i, close + 1);
+      }
+      i = close;
+    } else if (!inStyle) {
+      out += markup[i];
+    }
   }
-  return result;
+  return out;
 };
 
 const renderFirmwarePage = async (url, firmwares = []) => {

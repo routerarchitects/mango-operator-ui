@@ -3,6 +3,7 @@ import { Alert, Box, Button, HStack, Link, Table, Text } from '@chakra-ui/react'
 import { Link as RouterLink } from 'react-router-dom';
 import { getApiErrorMessage } from '@/api/errors';
 import { useFleetRevisions, type FmsFleetRevisionList } from '@/api/fms/devices';
+import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { themeColors } from '@/theme';
 import { formatEpochSeconds } from '@/utils/format';
 import { OffsetPager } from './OffsetPager';
@@ -17,6 +18,7 @@ export const FleetRevisionsTab = () => {
   const [list, setList] = useState<FmsFleetRevisionList>('currentList');
   const [pageIndex, setPageIndex] = useState(0);
   const page = useFleetRevisions(list, { limit: PAGE_SIZE, offset: pageIndex * PAGE_SIZE });
+  const bootstrapPending = isFmsBootstrapPendingError(page.error);
 
   return (
     <Box bg={themeColors.panel.bg} border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px">
@@ -66,7 +68,13 @@ export const FleetRevisionsTab = () => {
       </Table.ScrollArea>
 
       {page.isPending && <Text role="status" p={4} fontSize="sm">Loading fleet revisions…</Text>}
-      {page.isError && (
+      {bootstrapPending && (
+        <Alert.Root status="info">
+          <Alert.Indicator />
+          <Alert.Description>Initial FMS inventory bootstrap in progress. Retrying automatically…</Alert.Description>
+        </Alert.Root>
+      )}
+      {page.isError && !bootstrapPending && (
         <Alert.Root status="error">
           <Alert.Indicator />
           <Alert.Description>{getApiErrorMessage(page.error, 'Could not load fleet revisions.')}</Alert.Description>

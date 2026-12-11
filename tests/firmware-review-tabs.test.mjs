@@ -12,17 +12,26 @@ const { QueryClient, QueryClientProvider } = require('@tanstack/react-query');
 const { MemoryRouter } = require('react-router-dom');
 
 const stripStyleElements = (markup) => {
-  let result = '';
-  let cursor = 0;
-  while (cursor < markup.length) {
-    const start = markup.indexOf('<style', cursor);
-    if (start === -1) return result + markup.slice(cursor);
-    result += markup.slice(cursor, start);
-    const end = markup.indexOf('</style>', start);
-    if (end === -1) return result;
-    cursor = end + '</style>'.length;
+  let out = '';
+  let inStyle = false;
+  for (let i = 0; i < markup.length; i += 1) {
+    if (markup[i] === '<') {
+      const close = markup.indexOf('>', i);
+      if (close === -1) break;
+      const tag = markup.slice(i + 1, close).trim().toLowerCase();
+      if (tag === 'style' || tag.startsWith('style ') || tag.startsWith('style\t')) {
+        inStyle = true;
+      } else if (tag === '/style') {
+        inStyle = false;
+      } else if (!inStyle) {
+        out += markup.slice(i, close + 1);
+      }
+      i = close;
+    } else if (!inStyle) {
+      out += markup[i];
+    }
   }
-  return result;
+  return out;
 };
 
 function setup(t, flavor, url, respond) {
@@ -249,4 +258,47 @@ test('Inventory Health can filter by an exact Device Type absent from the catalo
   renderInventory();
   assert.equal(filters.at(-1).deviceType, customType);
   assert.equal(renderFilter().props.inputValue, customType);
+});
+
+test('Firmware Report avoids labeling uncataloged device types as confirmed outdated on legacy OWFMS', async (t) => {
+  const { render, loadQueries } = setup(t, 'owfms', '/firmware?tab=report', (config, url) => {
+    if (url.pathname.endsWith('/firmwares') && url.searchParams.get('deviceSet') === 'true') {
+      return { data: { deviceTypes: ['cataloged_ap'], deviceClasses: ['ap'], deviceTypesByClass: { ap: ['cataloged_ap'] } } };
+    }
+    if (url.pathname.endsWith('/deviceReport')) {
+      return { data: {
+        snapshot: 1735000000,
+        numberOfDevices: 5,
+        usingLatest: [{ tag: 'r2', value: 2 }],
+        unknownFirmwares: [{ tag: 'bad', value: 1 }],
+        deviceTypes: [{ tag: 'cataloged_ap', value: 3 }, { tag: 'uncataloged_ap', value: 2 }],
+        revisions: [{ tag: 'r2', value: 2 }, { tag: 'bad', value: 1 }, { tag: 'custom-1', value: 2 }],
+        status: [],
+        endPoints: [],
+        ouis: [],
+        totalSecondsOld: [],
+      } };
+    }
+    return { data: { firmwares: [] } };
+  });
+  await loadQueries();
+  const markup = render();
+  assert.match(markup, /Older \/ Unmatched Firmware/);
+  assert.doesNotMatch(markup, /Older Known Firmware/);
+});
+
+test('Fleet Revisions tab shows bootstrap-pending notice instead of an error on 503', async (t) => {
+  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=revisions', (config, url) => {
+    if (url.pathname.endsWith('/firmwares') && url.searchParams.get('deviceSet') === 'true') {
+      return { data: { deviceTypes: ['fixture_ap'], deviceClasses: ['ap'], deviceTypesByClass: { ap: ['fixture_ap'] } } };
+    }
+    if (url.pathname.endsWith('/revisionHistory/000000000000')) {
+      return { status: 503, data: { errorCode: 'INVENTORY_BOOTSTRAP_PENDING' } };
+    }
+    return { data: { firmwares: [] } };
+  });
+  await loadQueries();
+  const markup = render();
+  assert.match(markup, /Initial FMS inventory bootstrap in progress/);
+  assert.doesNotMatch(markup, /Could not load fleet revisions/);
 });

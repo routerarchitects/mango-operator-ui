@@ -134,7 +134,7 @@ test('workspace Firmware shows an empty history and keeps the upgrade action ava
   assert.ok(page.includes('>Outdated (1h)<'));
   assert.deepEqual(requests.sort(), [
     'firmwareAge',
-    'firmwares?deviceType=eap101&limit=500&offset=0',
+    'firmwares',
     `revisionHistory/${serialNumber}`,
   ]);
 });

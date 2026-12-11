@@ -330,6 +330,8 @@ test('firmware upload and delete mutations invalidate catalog queries', async ()
   assert.deepEqual(invalidated, [
     ['firmware-device-catalog'],
     ['available-firmware'],
+    ['fms', 'firmware-age'],
+    ['fms', 'device-report'],
   ]);
 
   invalidated.length = 0;
@@ -344,6 +346,8 @@ test('firmware upload and delete mutations invalidate catalog queries', async ()
   assert.deepEqual(invalidated, [
     ['firmware-device-catalog'],
     ['available-firmware'],
+    ['fms', 'firmware-age'],
+    ['fms', 'device-report'],
   ]);
 });
 

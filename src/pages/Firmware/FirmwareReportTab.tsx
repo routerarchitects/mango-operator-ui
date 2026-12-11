@@ -12,6 +12,7 @@ import {
   VStack,
 } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
+import { getFmsCapabilities } from '@/api/fms/capabilities';
 import { useDeviceReport } from '@/api/fms/devices';
 import type { FmsReportCount } from '@/api/fms/types';
 import { Icon, type IconName } from '@/components/icons/Icon';
@@ -95,6 +96,11 @@ export const FirmwareReportTab = () => {
   const latestPct = percentOf(latestCount, totalDevices);
   const unknownPct = percentOf(unknownCount, totalDevices);
   const olderKnownPct = Math.max(0, 100 - latestPct - unknownPct);
+  const legacyReport = getFmsCapabilities().flavor === 'owfms';
+  const olderLabel = legacyReport ? 'Older / Unmatched Firmware' : 'Older Known Firmware';
+  const olderSubtitle = legacyReport
+    ? 'Older cataloged builds or device types without a catalog match'
+    : 'Cataloged builds eligible for upgrade';
 
   const summary = [
     {
@@ -263,7 +269,7 @@ export const FirmwareReportTab = () => {
 
           <Box w="100%" h="10px" bg="#f1f5f9" borderRadius="full" overflow="hidden" display="flex" mb={4}>
             {latestPct > 0 && <Box w={`${latestPct}%`} h="100%" bg="#16a34a" title={`Using Latest: ${latestPct}%`} />}
-            {olderKnownPct > 0 && <Box w={`${olderKnownPct}%`} h="100%" bg="#f59e0b" title={`Older Known: ${olderKnownPct}%`} />}
+            {olderKnownPct > 0 && <Box w={`${olderKnownPct}%`} h="100%" bg="#f59e0b" title={`${olderLabel}: ${olderKnownPct}%`} />}
             {unknownPct > 0 && <Box w={`${unknownPct}%`} h="100%" bg="#dc2626" title={`Unknown: ${unknownPct}%`} />}
           </Box>
 
@@ -285,8 +291,8 @@ export const FirmwareReportTab = () => {
               <HStack gap={2.5}>
                 <Box w="10px" h="10px" borderRadius="full" bg="#f59e0b" />
                 <Box>
-                  <Text fontSize="13px" fontWeight="700" color="#92400e">Older Known Firmware</Text>
-                  <Text fontSize="11px" color="#b45309">Cataloged builds eligible for upgrade</Text>
+                  <Text fontSize="13px" fontWeight="700" color="#92400e">{olderLabel}</Text>
+                  <Text fontSize="11px" color="#b45309">{olderSubtitle}</Text>
                 </Box>
               </HStack>
               <Text fontSize="15px" fontWeight="800" fontFamily="monospace" color="#92400e">
