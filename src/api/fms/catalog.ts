@@ -378,6 +378,7 @@ export interface FmsFirmwareItem {
   imageDate?: number | string;
   size?: number;
   digest?: string;
+  isRC?: boolean;
 }
 
 export interface FmsFirmwaresResponse {

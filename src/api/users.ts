@@ -234,25 +234,27 @@ export const useDeleteManagementRole = () => {
 // ==========================================
 // 5. ENTITIES & VENUES (OWPROV Port 16005)
 // ==========================================
-export const useGetEntities = () => {
+export const useGetEntities = (enabled = true) => {
   return useQuery({
     queryKey: ['entities'],
     queryFn: async () => {
       const { data } = await axiosProv.get<{ entities: EntityInfo[] }>('entity');
       return data?.entities || [];
     },
+    enabled,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
 };
 
-export const useGetVenues = () => {
+export const useGetVenues = (enabled = true) => {
   return useQuery({
     queryKey: ['venues'],
     queryFn: async () => {
       const { data } = await axiosProv.get<{ venues: VenueInfo[] }>('venue');
       return data?.venues || [];
     },
+    enabled,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });

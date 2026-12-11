@@ -81,6 +81,9 @@ export interface FmsReportCount {
 export interface DeviceReportSummary {
   snapshot: number;
   numberOfDevices: number;
+  numberOfRegisteredDevices?: number;
+  numberOfUnregisteredDevices?: number;
+  numberOfRegisteredDevicesNeverConnected?: number;
   ouis: FmsReportCount[];
   revisions: FmsReportCount[];
   deviceTypes: FmsReportCount[];
@@ -89,6 +92,8 @@ export interface DeviceReportSummary {
   unknownFirmwares: FmsReportCount[];
   usingLatest: FmsReportCount[];
   totalSecondsOld: FmsReportCount[];
+  venues?: FmsReportCount[];
+  platforms?: FmsReportCount[];
 }
 
 export type FmsDeviceStatus = 'connected' | 'disconnected' | 'unknown';

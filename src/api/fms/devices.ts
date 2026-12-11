@@ -98,8 +98,11 @@ export const getDeviceRevisionHistory = async (
 };
 
 type ReportCountPayload = FmsReportCount[] | { tagList?: FmsReportCount[] };
-type DeviceReportPayload = Pick<DeviceReportSummary, 'snapshot' | 'numberOfDevices'> &
-  Partial<Record<Exclude<keyof DeviceReportSummary, 'snapshot' | 'numberOfDevices'>, ReportCountPayload>>;
+type DeviceReportTotals = Pick<DeviceReportSummary,
+  'snapshot' | 'numberOfDevices' | 'numberOfRegisteredDevices' | 'numberOfUnregisteredDevices' |
+  'numberOfRegisteredDevicesNeverConnected'>;
+type DeviceReportPayload = DeviceReportTotals &
+  Partial<Record<Exclude<keyof DeviceReportSummary, keyof DeviceReportTotals>, ReportCountPayload>>;
 
 const reportCounts = (counts?: ReportCountPayload): FmsReportCount[] =>
   Array.isArray(counts) ? counts : counts?.tagList ?? [];
@@ -117,6 +120,13 @@ export const getDeviceReport = async (signal?: AbortSignal): Promise<DeviceRepor
     unknownFirmwares: reportCounts(data.unknownFirmwares),
     usingLatest: reportCounts(data.usingLatest),
     totalSecondsOld: reportCounts(data.totalSecondsOld),
+    ...(data.numberOfRegisteredDevices != null && { numberOfRegisteredDevices: data.numberOfRegisteredDevices }),
+    ...(data.numberOfUnregisteredDevices != null && { numberOfUnregisteredDevices: data.numberOfUnregisteredDevices }),
+    ...(data.numberOfRegisteredDevicesNeverConnected != null && {
+      numberOfRegisteredDevicesNeverConnected: data.numberOfRegisteredDevicesNeverConnected,
+    }),
+    ...(data.venues && { venues: reportCounts(data.venues) }),
+    ...(data.platforms && { platforms: reportCounts(data.platforms) }),
   };
 };
 
@@ -272,13 +282,15 @@ export const useFmsInventoryDevices = (filters: FmsInventoryFilters = {}, enable
     ...bootstrapQueryOptions,
   });
 
-const retryLegacyFmsEndpoint = (failureCount: number, error: unknown) =>
-  !hasFmsResponseStatus(error, 404) && failureCount < 2;
-
-export const useDeviceReport = (enabled = true) =>
-  useQuery({
+export const useDeviceReport = (enabled = true) => {
+  const capabilities = getFmsCapabilities();
+  const usesInventoryBootstrap = capabilities.flavor === 'mango-fms';
+  return useQuery({
     queryKey: ['fms', 'device-report'],
     queryFn: ({ signal }) => getDeviceReport(signal),
-    enabled: enabled && getFmsCapabilities().supportsDeviceReport && !isFmsEndpointMissing(),
-    retry: retryLegacyFmsEndpoint,
+    enabled: enabled && capabilities.supportsDeviceReport && !isFmsEndpointMissing(),
+    refetchInterval: usesInventoryBootstrap ? bootstrapQueryOptions.refetchInterval : false,
+    retry: (failureCount, error) => !hasFmsResponseStatus(error, 404) &&
+      (usesInventoryBootstrap ? bootstrapQueryOptions.retry(failureCount, error) : failureCount < 2),
   });
+};

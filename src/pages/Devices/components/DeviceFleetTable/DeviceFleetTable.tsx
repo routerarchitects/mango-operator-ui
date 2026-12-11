@@ -704,14 +704,11 @@ export const DeviceFleetTable: React.FC = () => {
                       )}
                     </Box>
 
-                    {/* 7. Revision Pill (Guaranteed Single-Line <> and revision data) */}
+                    {/* 7. Revision */}
                     <Box w="220px" minW="220px" flexShrink={0}>
                       <span
                         style={{
-                          display: 'inline-flex',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: '6px',
+                          display: 'inline-block',
                           backgroundColor: '#fef3c7',
                           border: '1px solid #fde68a',
                           color: '#92400e',
@@ -725,12 +722,7 @@ export const DeviceFleetTable: React.FC = () => {
                         }}
                         title={dev.firmware}
                       >
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#b45309', flexShrink: 0 }}>
-                          &lt;&gt;
-                        </span>
-                        <span style={{ whiteSpace: 'nowrap' }}>
-                          {getRevision(dev.firmware)}
-                        </span>
+                        {getRevision(dev.firmware)}
                       </span>
                     </Box>
 

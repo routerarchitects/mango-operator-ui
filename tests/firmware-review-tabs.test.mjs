@@ -34,19 +34,24 @@ const stripStyleElements = (markup) => {
   return out;
 };
 
-function setup(t, flavor, url, respond) {
+function setup(t, flavor, url, respond, respondProv) {
   const load = createSourceLoader({ runtimeEnv: {
     VITE_FMS_FLAVOR: flavor,
     VITE_UCENTRALFMS_URL: 'https://fms.example.test',
+    ...(respondProv && { VITE_UCENTRALPROV_URL: 'https://prov.example.test' }),
   } });
-  const { axiosFms } = load('api/client');
-  axiosFms.defaults.headers.common.Authorization = 'Bearer test-token';
-  axiosFms.defaults.adapter = async (config) => {
-    const { data, status = 200 } = respond(config, new URL(axiosFms.getUri(config)));
-    const response = { config, data, status, headers: {} };
-    if (status >= 400) throw new AxiosError(`Status ${status}`, undefined, config, undefined, response);
-    return response;
+  const { axiosFms, axiosProv } = load('api/client');
+  const mockApi = (client, respondWith) => {
+    client.defaults.headers.common.Authorization = 'Bearer test-token';
+    client.defaults.adapter = async (config) => {
+      const { data, status = 200 } = respondWith(config, new URL(client.getUri(config)));
+      const response = { config, data, status, headers: {} };
+      if (status >= 400) throw new AxiosError(`Status ${status}`, undefined, config, undefined, response);
+      return response;
+    };
   };
+  mockApi(axiosFms, respond);
+  if (respondProv) mockApi(axiosProv, respondProv);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, gcTime: Infinity } } });
   t.after(() => client.clear());
   const { system } = load('theme');
@@ -64,17 +69,110 @@ function setup(t, flavor, url, respond) {
   return { client, render, loadQueries };
 }
 
-test('Firmware Report tab is hidden in mango-fms mode and falls back to Catalog', async (t) => {
+test('Firmware Report opens from a Mango FMS deep link and shows the fleet counts', async (t) => {
   const requests = [];
-  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', ({ url }) => {
-    requests.push(url);
-    return { data: {} };
+  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', ({ url, headers }) => {
+    requests.push({ url, authorization: headers.get('Authorization') });
+    return { data: {
+      snapshot: 1735000000,
+      numberOfDevices: 5,
+      numberOfRegisteredDevices: 4,
+      numberOfUnregisteredDevices: 1,
+      numberOfRegisteredDevicesNeverConnected: 0,
+      venues: [{ tag: 'unassigned', value: 2 }, { tag: 'venue-east', value: 3 }],
+      platforms: [{ tag: 'ap', value: 3 }, { tag: 'olg', value: 1 }, { tag: 'unknown', value: 1 }],
+      usingLatest: [{ tag: 'r3', value: 2 }],
+      unknownFirmwares: [{ tag: 'r1-mystery', value: 1 }],
+      status: [{ tag: 'not connected', value: 2 }, { tag: 'connected', value: 3 }],
+    } };
   });
   await loadQueries();
 
   const markup = render();
-  assert.doesNotMatch(markup, /Firmware Report/);
-  assert.deepEqual(requests.filter((url) => url === 'deviceReport'), []);
+  assert.match(markup, /<button[^>]*aria-selected="true"[^>]*>Firmware Report<\/button>/);
+  assert.deepEqual(requests, [{ url: 'deviceReport', authorization: 'Bearer test-token' }]);
+  assert.match(markup, /Registered Devices<\/dt><dd[^>]*>4</);
+  assert.match(markup, /Unregistered Devices<\/dt><dd[^>]*>1</);
+  assert.match(markup, /Awaiting First Connection<\/dt><dd[^>]*>0</);
+  assert.match(markup, /Known Non-Latest Firmware/);
+  assert.doesNotMatch(markup, /Cataloged builds eligible for upgrade/);
+  assert.match(markup, /<table[^>]+aria-label="Venues"[^]*?>Unassigned<\/td>/);
+  assert.match(markup, /<table[^>]+aria-label="Platforms"[^]*?>OLG<\/td>/);
+});
+
+test('Firmware Report retries during Mango FMS bootstrap and renders results after readiness', async (t) => {
+  let inventoryReady = false;
+  const { client, render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => inventoryReady
+    ? { data: { snapshot: 1735000000, numberOfDevices: 0 } }
+    : { status: 503, data: { ErrorDescription: 'Inventory is unavailable or bootstrapping' } });
+  await loadQueries();
+
+  assert.match(render(), /Initial FMS inventory bootstrap in progress/);
+  assert.doesNotMatch(render(), /Could not load the firmware report/);
+  const query = client.getQueryCache().find({ queryKey: ['fms', 'device-report'] });
+  assert.equal(query.options.refetchInterval(query), 5_000);
+
+  inventoryReady = true;
+  await query.fetch();
+  assert.match(render(), /Total Devices<\/dt><dd[^>]*>0</);
+  assert.doesNotMatch(render(), /bootstrap in progress|Known Non-Latest Firmware: 100%/);
+  assert.equal(query.options.refetchInterval(query), false);
+});
+
+test('Firmware Report shows Venue names, distinguishes duplicates, and keeps unresolved IDs', async (t) => {
+  const lookups = [];
+  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => ({
+    data: {
+      snapshot: 1735000000,
+      numberOfDevices: 11,
+      venues: [
+        { tag: 'venue-lounge', value: 5 },
+        { tag: 'venue-east', value: 1 },
+        { tag: 'venue-west', value: 1 },
+        { tag: 'venue-missing', value: 3 },
+        { tag: 'unassigned', value: 1 },
+      ],
+    },
+  }), ({ url }) => {
+    lookups.push(url);
+    if (url === 'venue') {
+      return { data: { venues: [
+        { id: 'venue-lounge', name: 'Guest Lounge', entity: 'east' },
+        { id: 'venue-east', name: 'Main Lobby', entity: 'east' },
+        { id: 'venue-west', name: 'Main Lobby', entity: 'west' },
+      ] } };
+    }
+    assert.equal(url, 'entity');
+    return { data: { entities: [
+      { id: 'east', name: 'Riverside Hotel' },
+      { id: 'west', name: 'Airport Hotel' },
+    ] } };
+  });
+  await loadQueries();
+  await loadQueries();
+  await loadQueries();
+
+  const table = render().match(/<table[^>]+aria-label="Venues"[^]*?<\/table>/)?.[0];
+  assert.ok(table);
+  assert.match(table, />Guest Lounge<\/td>/);
+  assert.match(table, />Main Lobby · Riverside Hotel<\/td>/);
+  assert.match(table, />Main Lobby · Airport Hotel<\/td>/);
+  assert.match(table, />venue-missing<\/td>[^]*?>3<\/td>/);
+  assert.match(table, />Unassigned<\/td>/);
+  assert.doesNotMatch(table, />venue-(lounge|east|west)<\/td>/);
+  assert.deepEqual(lookups, ['venue', 'entity']);
+});
+
+test('Firmware Report explains when an older Mango FMS backend returns 404', async (t) => {
+  const { client, render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => ({
+    status: 404,
+    data: {},
+  }));
+  await loadQueries();
+
+  assert.match(render(), /Firmware Report is unavailable on this version of Mango FMS/);
+  const query = client.getQueryCache().find({ queryKey: ['fms', 'device-report'] });
+  assert.equal(query.options.refetchInterval(query), false);
 });
 
 test('Firmware Report summarizes the snapshot and its distributions in owfms', async (t) => {
@@ -100,6 +198,7 @@ test('Firmware Report summarizes the snapshot and its distributions in owfms', a
     assert.match(markup, /Total Devices<\/dt><dd[^>]*>12</);
     assert.match(markup, /Using Latest Firmware<\/dt><dd[^>]*>5</);
     assert.match(markup, /Unknown Firmware<\/dt><dd[^>]*>4</);
+    assert.doesNotMatch(markup, /Registered Devices|Awaiting First Connection|aria-label="(Venues|Platforms)"/);
     for (const [label, tag, count] of [
       ['Revisions', 'fixture-r1', 7],
       ['Device Types', 'fixture_ap', 9],

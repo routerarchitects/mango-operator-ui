@@ -71,7 +71,7 @@ test('Firmware honors supported deep links and falls back to Catalog for a restr
   const mango = await renderFirmwarePage('/firmware?tab=revisions');
   assert.match(mango, /<button[^>]*aria-selected="true"[^>]*>Fleet Revisions<\/button>/);
   assert.match(mango, /Inventory Health/);
-  assert.doesNotMatch(mango, /Firmware Report/);
+  assert.match(mango, /Firmware Report/);
 
   window._env_.VITE_FMS_FLAVOR = 'owfms';
   const legacy = await renderFirmwarePage('/firmware?tab=revisions');
@@ -121,7 +121,8 @@ test('Catalog rows open firmware details on click while action icons stop propag
   }];
   const markup = stripStyleElements(await renderFirmwarePage('/firmware?tab=catalog', firmwares));
   assert.match(markup, /<tr[^>]*tabindex="0"[^>]*>/);
-  assert.match(markup, /&lt;&gt;<\/span>(?:<!--[^>]*-->)?<span[^>]*>fixture-r1<\/span>/);
+  assert.match(markup, /<span[^>]*title="fixture-r1"[^>]*>fixture-r1<\/span>/);
+  assert.doesNotMatch(markup, /&lt;&gt;/);
   assert.match(markup, />AP<\/span>/);
   assert.match(markup, />Release Candidate<\/span>/);
   assert.match(markup, />Latest<\/span>/);
