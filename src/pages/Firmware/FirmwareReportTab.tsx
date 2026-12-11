@@ -1,5 +1,4 @@
 import {
-  Alert,
   Badge,
   Box,
   Button,
@@ -14,7 +13,6 @@ import {
 } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import { useDeviceReport } from '@/api/fms/devices';
-import { isFmsUnsupportedEndpointError } from '@/api/fms/errors';
 import type { FmsReportCount } from '@/api/fms/types';
 import { Icon, type IconName } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
@@ -59,15 +57,6 @@ const cardProps = {
 
 export const FirmwareReportTab = () => {
   const { data, error, isError, isPending, isFetching, refetch } = useDeviceReport();
-
-  if (isFmsUnsupportedEndpointError(error)) {
-    return (
-      <Alert.Root status="info" role="status" borderRadius="10px">
-        <Alert.Indicator />
-        <Alert.Description>Firmware Report is not yet supported by this FMS backend.</Alert.Description>
-      </Alert.Root>
-    );
-  }
 
   if (isError) {
     return (

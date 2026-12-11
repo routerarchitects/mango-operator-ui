@@ -204,18 +204,11 @@ test('inventory preserves cursor pagination, filters, and missing metadata', asy
   assert.deepEqual(result.devices[0].missingFields, ['firmware']);
 });
 
-test('mango-fms 404 classification applies to deviceReport only', async () => {
+test('FMS error helpers classify 503 bootstrap pending and missing FMS endpoint', async () => {
   for (const flavor of ['owfms', 'mango-fms']) {
     const load = loadFms(flavor, ({ url }) => ({ status: url === 'devices' ? 503 : 404 }));
     const devices = load('fms/devices');
     const errors = load('fms/errors');
-    const isMango = flavor === 'mango-fms';
-    await assert.rejects(
-      devices.getDeviceReport(),
-      (error) => errors.isFmsUnsupportedEndpointError(error) === isMango,
-    );
-    await assert.rejects(load('fms/catalog').getFirmwareById('missing'),
-      (error) => !errors.isFmsUnsupportedEndpointError(error));
     await assert.rejects(devices.getFmsInventoryDevices(), errors.isFmsBootstrapPendingError);
     assert.equal(errors.isFmsEndpointMissing(), false);
     load('client').axiosFms.defaults.baseURL = undefined;

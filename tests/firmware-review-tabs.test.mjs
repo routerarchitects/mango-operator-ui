@@ -55,23 +55,22 @@ function setup(t, flavor, url, respond) {
   return { client, render, loadQueries };
 }
 
-test('Firmware Report shows a non-error notice when mango-fms does not support the endpoint', async (t) => {
+test('Firmware Report tab is hidden in mango-fms mode and falls back to Catalog', async (t) => {
   const requests = [];
   const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', ({ url }) => {
     requests.push(url);
-    return { status: 404 };
+    return { data: {} };
   });
   await loadQueries();
 
   const markup = render();
-  assert.match(markup, /role="status"[^]*?>Firmware Report is not yet supported by this FMS backend\./);
-  assert.doesNotMatch(markup, /role="alert"/);
-  assert.deepEqual(requests, ['deviceReport']);
+  assert.doesNotMatch(markup, /Firmware Report/);
+  assert.deepEqual(requests.filter((url) => url === 'deviceReport'), []);
 });
 
-test('Firmware Report summarizes the snapshot and its distributions in both FMS flavors', async (t) => {
-  for (const flavor of ['owfms', 'mango-fms']) {
-    const { render, loadQueries } = setup(t, flavor, '/firmware?tab=report', ({ url }) => {
+test('Firmware Report summarizes the snapshot and its distributions in owfms', async (t) => {
+  {
+    const { render, loadQueries } = setup(t, 'owfms', '/firmware?tab=report', ({ url }) => {
       assert.equal(url, 'deviceReport');
       return { data: {
         snapshot: 1735000000,

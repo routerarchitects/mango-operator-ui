@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Box, Button, Flex, Heading, SimpleGrid, Table, Text, VStack } from '@chakra-ui/react';
+import { useGetAvailableFirmware } from '@/api/fms/catalog';
 import {
   normalizeFmsSerial,
   useDeviceRevisionHistory,
@@ -17,6 +18,15 @@ import { FirmwareAgeBadge } from '../../common/FirmwareAgeBadge';
 import { DeviceFirmwareUpgradeModal } from '../modals/DeviceFirmwareUpgradeModal';
 
 const HISTORY_PAGE_SIZE = 25;
+
+const toEpochSeconds = (value?: number | string): number | undefined => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
 
 function FirmwareCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -108,11 +118,17 @@ function DeviceRevisionHistory({ serialNumber }: { serialNumber: string }) {
 
 export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const endpointMissing = isFmsEndpointMissing();
   const serialNumber = normalizeFmsSerial(device.serialNumber);
   const ageQuery = useFleetFirmwareAge([serialNumber]);
+  const availableFirmwares = useGetAvailableFirmware(endpointMissing ? undefined : device.deviceType);
   const age = ageQuery.data?.[serialNumber];
+  const runningRevision = device.firmware ? getRevision(device.firmware) : undefined;
+  const currentFirmwareDate = runningRevision
+    ? toEpochSeconds(availableFirmwares.data?.find((fw) => fw.revision === runningRevision)?.imageDate)
+    : undefined;
 
-  if (isFmsEndpointMissing()) {
+  if (endpointMissing) {
     return (
       <FirmwareCard title="Firmware">
         <Text fontSize="13px" color={themeColors.text.secondary}>Firmware Management Service endpoint is not configured.</Text>
@@ -122,26 +138,27 @@ export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
 
   return (
     <VStack align="stretch" gap={4}>
-      <FirmwareCard title="Firmware Age">
-          <VStack align="stretch" gap={4}>
-            <Flex justify="space-between" align="center" flexWrap="wrap" gap={3}>
-              <FirmwareAgeBadge age={age} />
-              <Button size="sm" colorPalette="blue" onClick={() => setUpgradeOpen(true)}>Upgrade Firmware</Button>
-            </Flex>
-            {isFmsBootstrapPendingError(ageQuery.error) ? (
-              <BootstrapNotice />
-            ) : ageQuery.isError ? (
-              <Text role="alert" fontSize="13px">Could not load firmware age.</Text>
-            ) : ageQuery.isLoading && (
-              <Text role="status" fontSize="13px">Loading firmware age…</Text>
-            )}
-            <SimpleGrid as="dl" columns={{ base: 1, md: 2 }} gap={3}>
-              <FirmwareField label="Running revision">{device.firmware ? getRevision(device.firmware) : '—'}</FirmwareField>
-              <FirmwareField label="Latest revision">{age?.latestRevision || '—'}</FirmwareField>
-              <FirmwareField label="Latest build date">{formatEpochSeconds(age?.latestImageDate)}</FirmwareField>
-            </SimpleGrid>
-          </VStack>
-        </FirmwareCard>
+      <FirmwareCard title="Firmware Status & Age">
+        <VStack align="stretch" gap={4}>
+          <Flex justify="space-between" align="center" flexWrap="wrap" gap={3}>
+            <FirmwareAgeBadge age={age} />
+            <Button size="sm" colorPalette="blue" onClick={() => setUpgradeOpen(true)}>Upgrade Firmware</Button>
+          </Flex>
+          {isFmsBootstrapPendingError(ageQuery.error) ? (
+            <BootstrapNotice />
+          ) : ageQuery.isError ? (
+            <Text role="alert" fontSize="13px">Could not load firmware age.</Text>
+          ) : ageQuery.isLoading && (
+            <Text role="status" fontSize="13px">Loading firmware age…</Text>
+          )}
+          <SimpleGrid as="dl" columns={{ base: 1, md: 2 }} gap={3}>
+            <FirmwareField label="Running revision">{runningRevision || '—'}</FirmwareField>
+            <FirmwareField label="Current firmware date">{formatEpochSeconds(currentFirmwareDate)}</FirmwareField>
+            <FirmwareField label="Latest revision">{age?.latestRevision || '—'}</FirmwareField>
+            <FirmwareField label="Latest firmware date">{formatEpochSeconds(age?.latestImageDate)}</FirmwareField>
+          </SimpleGrid>
+        </VStack>
+      </FirmwareCard>
       <DeviceRevisionHistory serialNumber={serialNumber} />
       {upgradeOpen && <DeviceFirmwareUpgradeModal isOpen onClose={() => setUpgradeOpen(false)} device={device} />}
     </VStack>

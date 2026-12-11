@@ -108,17 +108,24 @@ test('workspace Firmware shows an empty history and keeps the upgrade action ava
       requests.push(url);
       if (url === 'firmwareAge') {
         assert.deepEqual(params, { select: serialNumber });
-        return { data: { ages: [{ serialNumber, age: 3600, latest: false, ageKnown: true, revision: 'v3.1' }] } };
+        return { data: { ages: [{ serialNumber, age: 3600, latest: false, ageKnown: true, revision: 'v3.1', imageDate: 1736000000 }] } };
+      }
+      if (url.startsWith('firmwares?')) {
+        return { data: { firmwares: [{ id: 'fw-30', deviceType: 'eap101', revision: 'v3.0', imageDate: 1735000000 }] } };
       }
       if (url.startsWith('revisionHistory/')) assert.deepEqual(params, { limit: 25, offset: 0 });
       return { status: 404 };
     },
   });
   const { DeviceFirmwareTab } = load(`${components}/DeviceWorkspace/tabs/FirmwareTab`);
-  const props = { device: { serialNumber, firmware: 'v3.0' } };
+  const props = { device: { serialNumber, deviceType: 'eap101', firmware: 'v3.0' } };
   render(DeviceFirmwareTab, props);
   await loadQueries();
   const page = render(DeviceFirmwareTab, props);
+  assert.ok(page.includes('Firmware Status &amp; Age'));
+  assert.ok(page.includes('Current firmware date'));
+  assert.ok(page.includes('Latest firmware date'));
+  assert.ok(!page.includes('Latest build date'));
   assert.ok(page.includes('No firmware transitions recorded'));
   assert.ok(!page.includes('FMS Device Information &amp; Connection'));
   assert.ok(page.includes('>Upgrade Firmware<'));
@@ -127,6 +134,7 @@ test('workspace Firmware shows an empty history and keeps the upgrade action ava
   assert.ok(page.includes('>Outdated (1h)<'));
   assert.deepEqual(requests.sort(), [
     'firmwareAge',
+    'firmwares?deviceType=eap101&limit=500&offset=0',
     `revisionHistory/${serialNumber}`,
   ]);
 });

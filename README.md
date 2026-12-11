@@ -89,7 +89,7 @@ Environment variables are resolved at runtime first via `window._env_` (generate
 | Missing device types (`missingDeviceSet`) | No | Yes |
 | Strict `ageKnown` flag on `firmwareAge` | No (`latest \|\| age !== 0`) | Yes (`ageKnown === true`) |
 | Fleet Revisions & Inventory Health tabs | No | Yes |
-| Firmware Report tab (`deviceReport`) | Yes | Yes |
+| Firmware Report tab (`deviceReport`) | Yes | No |
 
 #### Switching FMS Flavors
 

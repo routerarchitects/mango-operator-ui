@@ -278,6 +278,6 @@ export const useDeviceReport = (enabled = true) =>
   useQuery({
     queryKey: ['fms', 'device-report'],
     queryFn: ({ signal }) => getDeviceReport(signal),
-    enabled: enabled && !isFmsEndpointMissing(),
+    enabled: enabled && getFmsCapabilities().supportsDeviceReport && !isFmsEndpointMissing(),
     retry: retryLegacyFmsEndpoint,
   });

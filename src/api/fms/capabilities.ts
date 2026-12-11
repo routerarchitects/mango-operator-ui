@@ -25,6 +25,6 @@ export const getFmsCapabilities = (flavor = getFmsFlavor()): FmsCapabilities => 
     supportsAgeKnownFlag: isMangoFms,
     supportsFleetRevisions: isMangoFms,
     supportsInventoryHealth: isMangoFms,
-    supportsDeviceReport: true,
+    supportsDeviceReport: !isMangoFms,
   };
 };
