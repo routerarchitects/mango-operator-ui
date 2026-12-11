@@ -121,7 +121,8 @@ test('Catalog rows open firmware details on click while action icons stop propag
   }];
   const markup = stripStyleElements(await renderFirmwarePage('/firmware?tab=catalog', firmwares));
   assert.match(markup, /<tr[^>]*tabindex="0"[^>]*>/);
-  assert.match(markup, /&lt;&gt;<\/span>(?:<!--[^>]*-->)?<span[^>]*>fixture-r1<\/span>/);
+  assert.match(markup, /<span[^>]*title="fixture-r1"[^>]*>fixture-r1<\/span>/);
+  assert.doesNotMatch(markup, /&lt;&gt;/);
   assert.match(markup, />AP<\/span>/);
   assert.match(markup, />Release Candidate<\/span>/);
   assert.match(markup, />Latest<\/span>/);

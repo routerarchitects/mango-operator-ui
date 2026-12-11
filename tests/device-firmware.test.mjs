@@ -91,12 +91,63 @@ for (const flavor of ['mango-fms', 'owfms']) {
     await loadQueries();
     const page = render(DeviceFleetTable);
     assert.ok(page.includes('>Firmware Age<'), 'Shows a Firmware Age column');
+    assert.doesNotMatch(page, /&lt;&gt;/);
     assert.ok(page.includes('>Latest<'), 'Shows the Latest badge');
     assert.ok(/title="Latest revision: v3\.0"[^>]*>Outdated \(1d\)</.test(page), 'Shows the age and latest revision');
     const unknownRow = page.split(`>${serials[2]}<`)[1]?.split(`>${serials[3]}<`)[0];
     assert.ok(unknownRow?.includes('>Unknown<'), 'Shows an Unknown badge for the missing comparison');
     assert.deepEqual(selections, [serials.slice(0, 10)]);
     assert.ok(selections.every((selection) => selection.length <= 200));
+  });
+}
+
+for (const flavor of ['mango-fms', 'owfms']) {
+  test(`${flavor} upgrade shows release candidates by default and disables the running revision`, async (t) => {
+    const running = 'OpenWrt SNAPSHOT / TIP-v4.2.4';
+    const candidate = 'OpenWrt SNAPSHOT / TIP-v4.2.5';
+    const devRevision = 'Regular-looking unapproved build';
+    const firmwares = [
+      { revision: running, isRC: true },
+      { revision: candidate, isRC: true },
+      { revision: devRevision, isRC: false },
+    ].map(({ revision, isRC }, i) => ({
+      id: String(i),
+      deviceType: 'edgecore_eap101',
+      revision,
+      uri: `https://firmware.example.test/${i}.bin`,
+      ...(flavor === 'mango-fms' && { isRC }),
+    }));
+    const { load, loadQueries, render } = setup(t, flavor, {
+      fms: ({ url }) => {
+        const request = new URL(url, 'https://fms.example.test/');
+        assert.equal(request.pathname, '/firmwares');
+        assert.equal(request.searchParams.get('deviceType'), 'edgecore_eap101');
+        return { data: { firmwares } };
+      },
+    });
+    const { DeviceFirmwareUpgradeModal } = load(`${components}/DeviceWorkspace/modals/DeviceFirmwareUpgradeModal`);
+    const props = {
+      isOpen: true,
+      onClose: () => {},
+      device: {
+        serialNumber: serials[1],
+        compatible: 'edgecore_eap101',
+        firmware: flavor === 'mango-fms' ? running : 'TIP-v4.2.4',
+      },
+    };
+    render(DeviceFirmwareUpgradeModal, props);
+    await loadQueries();
+
+    const page = render(DeviceFirmwareUpgradeModal, props);
+    const rows = page.match(/<tr\b[^]*?<\/tr>/g);
+    assert.ok(rows, page.slice(-1800));
+    const currentRow = rows.find((row) => row.includes(running));
+    const availableRow = rows.find((row) => row.includes(candidate));
+    assert.match(currentRow, /<button[^>]*disabled=""[^>]*>Current Firmware<\/button>/);
+    assert.match(availableRow, /<button[^>]*>Upgrade<\/button>/);
+    assert.doesNotMatch(availableRow, /<button[^>]*disabled/);
+    assert.ok(!page.includes(devRevision));
+    assert.match(page, /Keep Redirector Configuration/);
   });
 }
 

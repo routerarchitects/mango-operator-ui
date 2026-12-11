@@ -12,12 +12,15 @@ import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { toaster } from '@/components/ui/toaster';
 import { getApiErrorMessage } from '@/api/errors';
+import { getFmsCapabilities } from '@/api/fms/capabilities';
+import { isLegacyReleaseCandidate, type FmsFirmwareItem } from '@/api/fms/catalog';
 import { isFmsEndpointMissing } from '@/api/fms/errors';
 import { useUpgradeFirmware, useGetAvailableFirmware } from '@/api/devices';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { ToggleSwitch } from '@/pages/Configuration/components/ConfigurationSectionsCard/ToggleSwitch';
 import { formatBytes } from '@/utils/format';
 import type { UnifiedFleetDevice } from '@/types/device';
+import { getRevision } from '../../DeviceFleetTable/deviceTableHelpers';
 
 export interface DeviceFirmwareUpgradeModalProps {
   isOpen: boolean;
@@ -51,11 +54,21 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
   }, [device.compatible, device.deviceType, device.model]);
 
   const fmsEndpointMissing = isFmsEndpointMissing();
+  const legacyFirmware = getFmsCapabilities().flavor === 'owfms';
+  const runningRevision = device.firmware?.trim();
+
+  const isRunningRevision = (revision?: string) => {
+    const target = revision?.trim();
+    if (!runningRevision || !target) return false;
+    if (target === runningRevision) return true;
+    return legacyFirmware &&
+      (target === getRevision(runningRevision).trim() || getRevision(target).trim() === runningRevision);
+  };
 
   // Retrieve available firmwares from FMS for authoritative SKU
   const {
     data: fmsFirmwares = [],
-    isFetching: isFetchingFirmware,
+    isPending: isFirmwarePending,
     isError: isFirmwareError,
     error: firmwareError,
     refetch: refetchFirmware,
@@ -72,14 +85,11 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
       const parsed = Date.parse(value);
       return Number.isNaN(parsed) ? 0 : parsed;
     };
-    return (fmsFirmwares || [])
-      .filter((fw) => {
-        if (showDevFirmware) return true;
-        const rev = (fw.revision || '').toLowerCase();
-        return !rev.includes('devel') && !rev.includes('snapshot');
-      })
+    return fmsFirmwares
+      .filter((fw) => showDevFirmware ||
+        (fw.isRC ?? (legacyFirmware && isLegacyReleaseCandidate(fw.revision ?? ''))))
       .sort((a, b) => imageDateValue(b.imageDate) - imageDateValue(a.imageDate));
-  }, [fmsFirmwares, showDevFirmware]);
+  }, [fmsFirmwares, legacyFirmware, showDevFirmware]);
 
   if (!isOpen) return null;
 
@@ -95,8 +105,9 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
     return new Date(ms).toLocaleDateString();
   };
 
-  const handleUpgrade = async (uriToUpgrade: string) => {
-    const uri = uriToUpgrade?.trim();
+  const handleUpgrade = async (firmware: FmsFirmwareItem) => {
+    if (upgradeMutation.isPending || isRunningRevision(firmware.revision)) return;
+    const uri = firmware.uri?.trim();
     if (!uri) {
       toaster.create({
         title: 'Validation Error',
@@ -198,7 +209,7 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
                 The device record does not contain an authoritative compatible hardware model, so firmware compatibility cannot be determined.
               </Text>
             </VStack>
-          ) : isFetchingFirmware ? (
+          ) : isFirmwarePending ? (
             <Flex justify="center" align="center" py={16}>
               <Spinner size="lg" color="#2563eb" />
             </Flex>
@@ -223,12 +234,15 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
 
               <VStack align="start" gap={1.5}>
                 <Text fontSize="13px" fontWeight="500" color="#334155">
-                  Keep Redirector?
+                  Keep Redirector Configuration
                 </Text>
                 <ToggleSwitch
                   checked={keepRedirector}
                   onChange={setKeepRedirector}
                 />
+                <Text fontSize="12px" color={themeColors.text.muted}>
+                  Preserve the device’s redirector settings for finding its controller after the upgrade.
+                </Text>
               </VStack>
 
               {/* Table matching OWGW */}
@@ -258,6 +272,7 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
                     ) : (
                       filteredFirmwares.map((fw, idx) => {
                         const isCurrentUpgrading = upgradingUri === fw.uri;
+                        const isCurrent = isRunningRevision(fw.revision);
                         return (
                           <tr key={fw.id || fw.uri || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
                             <td style={{ padding: '10px 4px', color: '#334155' }}>
@@ -277,10 +292,10 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
                                 bg="#2563eb"
                                 color="#ffffff"
                                 _hover={{ bg: '#1d4ed8' }}
-                                onClick={() => fw.uri && handleUpgrade(fw.uri)}
-                                disabled={upgradeMutation.isPending}
+                                onClick={() => void handleUpgrade(fw)}
+                                disabled={upgradeMutation.isPending || isCurrent || !fw.uri?.trim()}
                               >
-                                {isCurrentUpgrading ? 'Upgrading...' : 'Upgrade'}
+                                {isCurrent ? 'Current Firmware' : isCurrentUpgrading ? 'Upgrading...' : 'Upgrade'}
                               </Button>
                             </td>
                           </tr>
