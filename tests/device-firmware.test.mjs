@@ -120,14 +120,12 @@ test('workspace Firmware shows an empty history and keeps the upgrade action ava
   await loadQueries();
   const page = render(DeviceFirmwareTab, props);
   assert.ok(page.includes('No firmware transitions recorded'));
-  assert.ok(page.includes('Not yet supported by this FMS backend'));
+  assert.ok(!page.includes('FMS Device Information &amp; Connection'));
   assert.ok(page.includes('>Upgrade Firmware<'));
   assert.ok(page.includes('>v3.0<'));
   assert.ok(page.includes('>v3.1<'));
   assert.ok(page.includes('>Outdated (1h)<'));
   assert.deepEqual(requests.sort(), [
-    `connectedDevice/${serialNumber}`,
-    `deviceInformation/${serialNumber}`,
     'firmwareAge',
     `revisionHistory/${serialNumber}`,
   ]);

@@ -5,9 +5,9 @@ import { getFmsCapabilities } from './capabilities';
 import { hasFmsResponseStatus, isFmsBootstrapPendingError, isFmsEndpointMissing } from './errors';
 import { normalizeFmsPlatform, normalizeOffsetPage } from './normalization';
 import type {
-  DeviceReportSummary, FirmwareAgeStatus, FleetRevisionPage, FmsConnectedDevice, FmsDeviceInformation, FmsDeviceListPage,
+  DeviceReportSummary, FirmwareAgeStatus, FleetRevisionPage, FmsDeviceListPage,
   FmsDeviceStatus, FmsDeviceSummary, FmsInventoryMissingField, FmsOffsetOptions, FmsPlatform, FmsReportCount,
-  FmsRevisionHistoryEntry, RevisionHistoryPage,
+  RevisionHistoryPage,
 } from './types';
 
 interface FirmwareAgePayload {
@@ -38,7 +38,7 @@ const normalizeFirmwareAge = (
   supportsAgeKnownFlag: boolean,
 ): FirmwareAgeStatus => {
   const hasComparison = typeof age === 'number' && typeof latest === 'boolean';
-  const known = hasComparison && (supportsAgeKnownFlag ? ageKnown !== false : latest || age !== 0);
+  const known = hasComparison && (supportsAgeKnownFlag ? ageKnown === true : latest || age !== 0);
   return {
     status: known ? (latest ? 'latest' : 'outdated') : 'unknown',
     ageKnown: known,
@@ -156,63 +156,6 @@ export const getFmsInventoryDevices = async (
     nextCursor: data.nextCursor || undefined,
     limit: data.limit,
     hasMore: data.hasMore,
-  };
-};
-
-interface DeviceInformationPayload extends Omit<FmsDeviceInformation, 'platform' | 'history' | 'latestFirmwareAvailable'> {
-  platform?: string | null;
-  history?: FmsRevisionHistoryEntry[] | {
-    history?: FmsRevisionHistoryEntry[];
-    deviceTypes?: FmsRevisionHistoryEntry[];
-  };
-  currentFirmwareVersion?: string | null;
-  latestFirmwareURI?: string;
-  latestRevision?: string | null;
-  latestFirmwareAvailable?: boolean;
-  imageDate?: number;
-  uri?: string | null;
-}
-
-export const getDeviceInformation = async (
-  serial: string,
-  signal?: AbortSignal,
-): Promise<FmsDeviceInformation> => {
-  const { data } = await axiosFms.get<DeviceInformationPayload>(
-    `deviceInformation/${encodeURIComponent(normalizeFmsSerial(serial))}`,
-    { signal },
-  );
-  const latestFirmware = data.latestFirmware || data.latestRevision || undefined;
-  return {
-    serialNumber: data.serialNumber,
-    deviceType: data.deviceType || undefined,
-    platform: normalizeFmsPlatform(data.platform),
-    status: data.status,
-    history: Array.isArray(data.history) ? data.history : data.history?.history ?? data.history?.deviceTypes ?? [],
-    currentFirmware: data.currentFirmware || data.currentFirmwareVersion || undefined,
-    currentFirmwareDate: data.currentFirmwareDate || undefined,
-    latestFirmware,
-    latestFirmwareDate: data.latestFirmwareDate || data.imageDate || undefined,
-    latestUri: data.latestFirmwareURI || data.uri || undefined,
-    latestFirmwareAvailable: data.latestFirmwareAvailable ?? Boolean(latestFirmware),
-    activeJob: data.activeJob,
-  };
-};
-
-type ConnectedDevicePayload = Omit<FmsConnectedDevice, 'platform'> & {
-  platform?: string | null;
-  currentFirmwareVersion?: string | null;
-};
-
-export const getConnectedDevice = async (serial: string, signal?: AbortSignal): Promise<FmsConnectedDevice> => {
-  const { data } = await axiosFms.get<ConnectedDevicePayload>(
-    `connectedDevice/${encodeURIComponent(normalizeFmsSerial(serial))}`,
-    { signal },
-  );
-  const { platform, currentFirmwareVersion, ...device } = data;
-  return {
-    ...device,
-    platform: normalizeFmsPlatform(platform),
-    revision: device.revision || currentFirmwareVersion || undefined,
   };
 };
 
@@ -338,23 +281,3 @@ export const useDeviceReport = (enabled = true) =>
     enabled: enabled && !isFmsEndpointMissing(),
     retry: retryLegacyFmsEndpoint,
   });
-
-export const useDeviceInformation = (serial = '', enabled = true) => {
-  const clean = normalizeFmsSerial(serial);
-  return useQuery({
-    queryKey: ['fms', 'device-information', clean],
-    queryFn: ({ signal }) => getDeviceInformation(clean, signal),
-    enabled: enabled && Boolean(clean) && !isFmsEndpointMissing(),
-    retry: retryLegacyFmsEndpoint,
-  });
-};
-
-export const useConnectedDevice = (serial = '', enabled = true) => {
-  const clean = normalizeFmsSerial(serial);
-  return useQuery({
-    queryKey: ['fms', 'connected-device', clean],
-    queryFn: ({ signal }) => getConnectedDevice(clean, signal),
-    enabled: enabled && Boolean(clean) && !isFmsEndpointMissing(),
-    retry: retryLegacyFmsEndpoint,
-  });
-};

@@ -113,12 +113,14 @@ test('firmware age batches deduplicate serials, split requests, and use flavor-s
       assert.equal(url, 'firmwareAge');
       const serials = params.select.split(',');
       selected.push(serials);
-      return { data: { ages: serials.slice(0, 3).map((serialNumber, index) => ({
+      return { data: { ages: serials.slice(0, 5).map((serialNumber, index) => ({
         serialNumber,
         ...[
-          { latest: true, age: 0, revision: 'current', imageDate: 100 },
+          { latest: true, age: 0, ageKnown: true, revision: 'current', imageDate: 100 },
           { latest: false, age: 0, ageKnown: true, revision: 'same-date', uri: '/latest.bin' },
           flavor === 'owfms' ? {} : { latest: false, age: 0, ageKnown: false },
+          { latest: false, age: 3600 },
+          { latest: true, age: 0, ageKnown: 'true' },
         ][index],
       })) } };
     });
@@ -133,7 +135,11 @@ test('firmware age batches deduplicate serials, split requests, and use flavor-s
     assert.equal(ages[serials[1]].latestUri, '/latest.bin');
     assert.equal(ages[serials[2]].ageKnown, false);
     assert.equal(ages[serials[2]].status, 'unknown');
-    assert.equal(ages[serials[4]].status, 'unknown');
+    assert.equal(ages[serials[3]].ageKnown, flavor === 'owfms');
+    assert.equal(ages[serials[3]].status, flavor === 'owfms' ? 'outdated' : 'unknown');
+    assert.equal(ages[serials[4]].ageKnown, flavor === 'owfms');
+    assert.equal(ages[serials[4]].status, flavor === 'owfms' ? 'latest' : 'unknown');
+    assert.equal(ages[serials[5]].status, 'unknown');
     assert.deepEqual(await getFirmwareAgeBatch([]), {});
     assert.equal(selected.length, 2);
   }
@@ -198,19 +204,16 @@ test('inventory preserves cursor pagination, filters, and missing metadata', asy
   assert.deepEqual(result.devices[0].missingFields, ['firmware']);
 });
 
-test('mango-fms 404 classification applies to the three legacy extension routes only', async () => {
+test('mango-fms 404 classification applies to deviceReport only', async () => {
   for (const flavor of ['owfms', 'mango-fms']) {
     const load = loadFms(flavor, ({ url }) => ({ status: url === 'devices' ? 503 : 404 }));
     const devices = load('fms/devices');
     const errors = load('fms/errors');
     const isMango = flavor === 'mango-fms';
-    for (const request of [
-      () => devices.getDeviceReport(),
-      () => devices.getDeviceInformation('aabbccddeeff'),
-      () => devices.getConnectedDevice('aabbccddeeff'),
-    ]) {
-      await assert.rejects(request(), (error) => errors.isFmsUnsupportedEndpointError(error) === isMango);
-    }
+    await assert.rejects(
+      devices.getDeviceReport(),
+      (error) => errors.isFmsUnsupportedEndpointError(error) === isMango,
+    );
     await assert.rejects(load('fms/catalog').getFirmwareById('missing'),
       (error) => !errors.isFmsUnsupportedEndpointError(error));
     await assert.rejects(devices.getFmsInventoryDevices(), errors.isFmsBootstrapPendingError);
@@ -421,37 +424,4 @@ test('legacy available-firmware lookup finishes pagination and propagates failed
   assert.equal(result[502].id, '502');
   fail = true;
   await assert.rejects(getAvailableFirmwares('edgecore_eap101'), { status: 503 });
-});
-
-test('legacy device information and connection preserve revisions and timestamps', async () => {
-  const serialNumber = '001122aabbcc';
-  const history = [{
-    id: 'entry', serialNumber, fromRelease: '0.9', toRelease: '1.0',
-    upgraded: 1735000000, commandUUID: 'command', revisionId: 'firmware',
-  }];
-  const load = loadFms('owfms', ({ url }) => {
-    if (url === `deviceInformation/${serialNumber}`) {
-      return { data: {
-        serialNumber, currentFirmware: '1.0', currentFirmwareDate: 1735000000,
-        latestFirmware: '1.1', latestFirmwareDate: 1736000000, latestFirmwareAvailable: true,
-        latestFirmwareURI: '/latest.bin', history: { deviceTypes: history },
-      } };
-    }
-    assert.equal(url, `connectedDevice/${serialNumber}`);
-    return { data: {
-      serialNumber, deviceType: 'eap101', lastUpdate: 1735000000,
-      status: 'connected', revision: '1.0', endPoint: 'https://gw.example.test',
-    } };
-  });
-  const { getDeviceInformation, getConnectedDevice } = load('fms/devices');
-  const info = await getDeviceInformation('00:11:22:AA:BB:CC');
-  assert.deepEqual(info.history, history);
-  assert.equal(info.currentFirmwareDate, 1735000000);
-  assert.equal(info.latestFirmwareDate, 1736000000);
-  assert.equal(info.latestUri, '/latest.bin');
-  assert.equal(info.latestFirmwareAvailable, true);
-  const connection = await getConnectedDevice(serialNumber);
-  assert.equal(connection.lastUpdate, 1735000000);
-  assert.equal(connection.status, 'connected');
-  assert.equal(connection.endPoint, 'https://gw.example.test');
 });

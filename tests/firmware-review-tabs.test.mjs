@@ -11,6 +11,20 @@ const { ChakraProvider } = require('@chakra-ui/react');
 const { QueryClient, QueryClientProvider } = require('@tanstack/react-query');
 const { MemoryRouter } = require('react-router-dom');
 
+const stripStyleElements = (markup) => {
+  let result = '';
+  let cursor = 0;
+  while (cursor < markup.length) {
+    const start = markup.indexOf('<style', cursor);
+    if (start === -1) return result + markup.slice(cursor);
+    result += markup.slice(cursor, start);
+    const end = markup.indexOf('</style>', start);
+    if (end === -1) return result;
+    cursor = end + '</style>'.length;
+  }
+  return result;
+};
+
 function setup(t, flavor, url, respond) {
   const load = createSourceLoader({ runtimeEnv: {
     VITE_FMS_FLAVOR: flavor,
@@ -28,10 +42,10 @@ function setup(t, flavor, url, respond) {
   t.after(() => client.clear());
   const { system } = load('theme');
   const { FirmwarePage } = load('pages/Firmware/FirmwarePage');
-  const render = () => renderToStaticMarkup(
+  const render = () => stripStyleElements(renderToStaticMarkup(
     h(ChakraProvider, { value: system }, h(QueryClientProvider, { client },
       h(MemoryRouter, { initialEntries: [url] }, h(FirmwarePage)))),
-  ).replace(/<style[^>]*>[^]*?<\/style>/g, '');
+  ));
   const loadQueries = async () => {
     render();
     await Promise.allSettled(client.getQueryCache().getAll()

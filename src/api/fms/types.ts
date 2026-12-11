@@ -132,36 +132,6 @@ export interface FmsActiveUpgradeJob {
   deadlineAt?: string | null;
 }
 
-export interface FmsDeviceInformation {
-  serialNumber: string;
-  deviceType?: string;
-  platform?: FmsPlatform;
-  status?: FmsDeviceStatus;
-  history: FmsRevisionHistoryEntry[];
-  currentFirmware?: string;
-  currentFirmwareDate?: number;
-  latestFirmware?: string;
-  latestFirmwareDate?: number;
-  latestUri?: string;
-  latestFirmwareAvailable: boolean;
-  activeJob?: FmsActiveUpgradeJob | null;
-}
-
-export interface FmsConnectedDevice {
-  serialNumber: string;
-  deviceType?: string;
-  platform?: FmsPlatform;
-  status: FmsDeviceStatus;
-  lastUpdate: number;
-  revision?: string;
-  endPoint?: string;
-  modelName?: string;
-  manufacturer?: string;
-  entityId?: string;
-  venueId?: string;
-  activeJob?: FmsActiveUpgradeJob | null;
-}
-
 export interface FmsFleetRevision {
   serialNumber: string;
   revision: string;

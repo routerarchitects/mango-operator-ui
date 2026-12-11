@@ -71,7 +71,6 @@ test('FMS capabilities expose shared reporting and the selected flavor’s catal
     supportsFleetRevisions: true,
     supportsInventoryHealth: true,
     supportsDeviceReport: true,
-    supportsDeviceInfo: true,
   });
   assert.deepEqual(getFmsCapabilities('owfms'), {
     flavor: 'owfms',
@@ -84,7 +83,6 @@ test('FMS capabilities expose shared reporting and the selected flavor’s catal
     supportsFleetRevisions: false,
     supportsInventoryHealth: false,
     supportsDeviceReport: true,
-    supportsDeviceInfo: true,
   });
 });
 

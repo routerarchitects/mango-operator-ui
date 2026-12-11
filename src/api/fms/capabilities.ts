@@ -11,7 +11,6 @@ export interface FmsCapabilities {
   supportsFleetRevisions: boolean;
   supportsInventoryHealth: boolean;
   supportsDeviceReport: boolean;
-  supportsDeviceInfo: boolean;
 }
 
 export const getFmsCapabilities = (flavor = getFmsFlavor()): FmsCapabilities => {
@@ -27,6 +26,5 @@ export const getFmsCapabilities = (flavor = getFmsFlavor()): FmsCapabilities => 
     supportsFleetRevisions: isMangoFms,
     supportsInventoryHealth: isMangoFms,
     supportsDeviceReport: true,
-    supportsDeviceInfo: true,
   };
 };

@@ -17,6 +17,20 @@ after(() => server.close());
 globalThis.window = { _env_: { VITE_FMS_FLAVOR: 'owfms' } };
 const { default: theme } = await server.ssrLoadModule('/src/theme/index.ts');
 
+const stripStyleElements = (markup) => {
+  let result = '';
+  let cursor = 0;
+  while (cursor < markup.length) {
+    const start = markup.indexOf('<style', cursor);
+    if (start === -1) return result + markup.slice(cursor);
+    result += markup.slice(cursor, start);
+    const end = markup.indexOf('</style>', start);
+    if (end === -1) return result;
+    cursor = end + '</style>'.length;
+  }
+  return result;
+};
+
 const renderFirmwarePage = async (url, firmwares = []) => {
   const queryClient = new QueryClient();
   queryClient.setQueryData(
@@ -96,8 +110,7 @@ test('Catalog rows open firmware details on click while action icons stop propag
     isRC: true,
     latest: true,
   }];
-  const markup = (await renderFirmwarePage('/firmware?tab=catalog', firmwares))
-    .replace(/<style[^>]*>[^]*?<\/style>/g, '');
+  const markup = stripStyleElements(await renderFirmwarePage('/firmware?tab=catalog', firmwares));
   assert.match(markup, /<tr[^>]*tabindex="0"[^>]*>/);
   assert.match(markup, /&lt;&gt;<\/span>(?:<!--[^>]*-->)?<span[^>]*>fixture-r1<\/span>/);
   assert.match(markup, />AP<\/span>/);

@@ -2,16 +2,12 @@ import { useState, type ReactNode } from 'react';
 import { Box, Button, Flex, Heading, SimpleGrid, Table, Text, VStack } from '@chakra-ui/react';
 import {
   normalizeFmsSerial,
-  useConnectedDevice,
-  useDeviceInformation,
   useDeviceRevisionHistory,
   useFleetFirmwareAge,
 } from '@/api/fms/devices';
 import {
-  hasFmsResponseStatus,
   isFmsBootstrapPendingError,
   isFmsEndpointMissing,
-  isFmsUnsupportedEndpointError,
 } from '@/api/fms/errors';
 import { themeColors } from '@/theme';
 import type { UnifiedFleetDevice } from '@/types/device';
@@ -45,37 +41,6 @@ function BootstrapNotice() {
     <Text role="status" bg="#eff6ff" color="#1e40af" borderRadius="6px" p={3} fontSize="13px">
       Initial FMS inventory bootstrap in progress. Retrying automatically…
     </Text>
-  );
-}
-
-function FmsDeviceSummary({ serialNumber }: { serialNumber: string }) {
-  const information = useDeviceInformation(serialNumber);
-  const connection = useConnectedDevice(serialNumber);
-  const unsupported = [information.error, connection.error].some(isFmsUnsupportedEndpointError);
-  const failed = [information.error, connection.error].some((error) => error && !hasFmsResponseStatus(error, 404));
-  const loading = information.isLoading || connection.isLoading;
-  const info = information.data;
-  const connected = connection.data;
-
-  return (
-    <FirmwareCard title="FMS Device Information & Connection">
-      <VStack align="stretch" gap={3}>
-        {loading && <Text fontSize="13px" role="status">Loading FMS device information…</Text>}
-        {unsupported && <Text fontSize="13px" color={themeColors.text.secondary}>Not yet supported by this FMS backend</Text>}
-        {failed && <Text fontSize="13px" role="alert">Could not load FMS device information and connection status.</Text>}
-        {info || connected ? (
-          <SimpleGrid as="dl" columns={{ base: 1, md: 2 }} gap={3}>
-            <FirmwareField label="Status">{connected?.status ?? info?.status ?? 'Unknown'}</FirmwareField>
-            <FirmwareField label="Endpoint">{connected?.endPoint || '—'}</FirmwareField>
-            <FirmwareField label="Last update">{formatEpochSeconds(connected?.lastUpdate, true)}</FirmwareField>
-            <FirmwareField label="Current firmware date">{formatEpochSeconds(info?.currentFirmwareDate)}</FirmwareField>
-            <FirmwareField label="Latest firmware date">{formatEpochSeconds(info?.latestFirmwareDate)}</FirmwareField>
-          </SimpleGrid>
-        ) : !loading && !unsupported && !failed && (
-          <Text fontSize="13px" color={themeColors.text.secondary}>No FMS device information recorded.</Text>
-        )}
-      </VStack>
-    </FirmwareCard>
   );
 }
 
@@ -157,8 +122,7 @@ export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
 
   return (
     <VStack align="stretch" gap={4}>
-      <SimpleGrid columns={{ base: 1, lg: 2 }} gap={4}>
-        <FirmwareCard title="Firmware Age">
+      <FirmwareCard title="Firmware Age">
           <VStack align="stretch" gap={4}>
             <Flex justify="space-between" align="center" flexWrap="wrap" gap={3}>
               <FirmwareAgeBadge age={age} />
@@ -178,8 +142,6 @@ export function DeviceFirmwareTab({ device }: { device: UnifiedFleetDevice }) {
             </SimpleGrid>
           </VStack>
         </FirmwareCard>
-        <FmsDeviceSummary serialNumber={serialNumber} />
-      </SimpleGrid>
       <DeviceRevisionHistory serialNumber={serialNumber} />
       {upgradeOpen && <DeviceFirmwareUpgradeModal isOpen onClose={() => setUpgradeOpen(false)} device={device} />}
     </VStack>

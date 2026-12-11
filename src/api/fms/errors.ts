@@ -14,7 +14,7 @@ export const isFmsUnsupportedEndpointError = (error: unknown): boolean => {
   }
 
   const path = error.config?.url?.split(/[?#]/, 1)[0] ?? '';
-  return /(?:^|\/)(?:deviceReport|(?:deviceInformation|connectedDevice)\/[^/]+)\/?$/.test(path);
+  return /(?:^|\/)deviceReport\/?$/.test(path);
 };
 
 export const isFmsEndpointMissing = (): boolean => !isFmsAvailable();
