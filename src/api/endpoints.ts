@@ -8,6 +8,7 @@ import {
   axiosFms,
   axiosSub,
   axiosAnalytics,
+  getFmsBaseUrl,
 } from './client';
 
 export interface EndpointApiResponse {
@@ -54,7 +55,7 @@ export const applyDiscoveredEndpoints = (endpointList: EndpointApiResponse[]): R
         break;
 
       case 'owfms':
-        axiosFms.defaults.baseURL = `${cleanUri}/api/v1`;
+        axiosFms.defaults.baseURL = getFmsBaseUrl() ?? `${cleanUri}/api/v1`;
         break;
 
       case 'owsub':
@@ -146,6 +147,8 @@ export const isGwAvailable = (): boolean => {
     axiosGw.defaults.baseURL
   );
 };
+
+export const isFmsAvailable = (): boolean => Boolean(axiosFms.defaults.baseURL);
 
 /**
  * Check if MDU service is available (either dynamically discovered in the cluster

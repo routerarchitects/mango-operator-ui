@@ -48,6 +48,9 @@ services:
     environment:
       - VITE_UCENTRALSEC_URL=https://openwifi.wlan.local:16001
       - VITE_MANGO_MDU_URL=https://openwifi.wlan.local:16010
+      - VITE_FMS_FLAVOR=owfms
+      # Optional: override OWSEC systemEndpoints discovery for FMS
+      # - VITE_UCENTRALFMS_URL=https://openwifi.wlan.local:16004
     volumes:
       - ./certs/restapi-cert.pem:/etc/nginx/restapi-cert.pem:ro
       - ./certs/restapi-key.pem:/etc/nginx/restapi-key.pem:ro
@@ -64,5 +67,32 @@ docker run -d \
   -v /path/to/certs/restapi-key.pem:/etc/nginx/restapi-key.pem:ro \
   -e VITE_UCENTRALSEC_URL=https://openwifi.wlan.local:16001 \
   -e VITE_MANGO_MDU_URL=https://openwifi.wlan.local:16010 \
+  -e VITE_FMS_FLAVOR=owfms \
   mango-operator-ui
 ```
+
+### 3. FMS Configuration (`VITE_FMS_FLAVOR` & `VITE_UCENTRALFMS_URL`)
+
+Environment variables are resolved at runtime first via `window._env_` (generated into `/env-config.js` by the container entrypoint), falling back to Vite build-time `.env` values (`import.meta.env`):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VITE_FMS_FLAVOR` | `owfms` | Selects the FMS backend flavor (`owfms` or `mango-fms`). Unknown values log a warning and fall back to `owfms`. |
+| `VITE_UCENTRALFMS_URL` | *(unset)* | Optional FMS base URL override (e.g. `https://openwifi.wlan.local:16004`). When unset, the UI discovers the `owfms` endpoint dynamically from OWSEC `/api/v1/systemEndpoints`. |
+
+#### Supported Capabilities by Flavor
+
+| Capability | `owfms` (default) | `mango-fms` |
+| --- | --- | --- |
+| Firmware upload / edit / delete | No | Yes |
+| S3 catalog sync | Yes | No |
+| Missing device types (`missingDeviceSet`) | No | Yes |
+| Strict `ageKnown` flag on `firmwareAge` | No (`latest \|\| age !== 0`) | Yes (`ageKnown === true`) |
+| Fleet Revisions & Inventory Health tabs | No | Yes |
+| Firmware Report tab (`deviceReport`) | Yes | No |
+
+#### Switching FMS Flavors
+
+1. Set `VITE_FMS_FLAVOR=mango-fms` (or `owfms`) in your container environment (or `.env` for local `npm run dev` / `npm run build`).
+2. Optionally set `VITE_UCENTRALFMS_URL` if you want to bypass OWSEC `/api/v1/systemEndpoints` discovery.
+3. Restart/recreate the container (so `/env-config.js` is regenerated) and reload the browser.

@@ -35,6 +35,22 @@ export const getMduBaseUrl = (): string | undefined => {
   return raw ? `${raw.replace(/\/+$/, '')}/api/v1` : undefined;
 };
 
+export type FmsFlavor = 'owfms' | 'mango-fms';
+
+export const getFmsFlavor = (): FmsFlavor => {
+  const configured = window._env_?.VITE_FMS_FLAVOR || import.meta.env?.VITE_FMS_FLAVOR || 'owfms';
+  const flavor = configured.trim().toLowerCase();
+  if (flavor === 'owfms' || flavor === 'mango-fms') return flavor;
+
+  console.warn(`Unknown VITE_FMS_FLAVOR "${configured}". Using owfms.`);
+  return 'owfms';
+};
+
+export const getFmsBaseUrl = (): string | undefined => {
+  const raw = window._env_?.VITE_UCENTRALFMS_URL || import.meta.env?.VITE_UCENTRALFMS_URL;
+  return raw ? `${raw.replace(/\/+$/, '')}/api/v1` : undefined;
+};
+
 // 2. Base Configuration for all OpenWiFi & Mango Clients
 export const defaultClientConfig = {
   timeout: DEFAULT_TIMEOUT_MS,
@@ -79,7 +95,11 @@ export const axiosGw: AxiosInstance = axios.create({
   ...defaultClientConfig,
   ...(initialGwBaseUrl ? { baseURL: initialGwBaseUrl } : {}),
 });
-export const axiosFms: AxiosInstance = axios.create(defaultClientConfig);
+const initialFmsBaseUrl = getFmsBaseUrl();
+export const axiosFms: AxiosInstance = axios.create({
+  ...defaultClientConfig,
+  ...(initialFmsBaseUrl ? { baseURL: initialFmsBaseUrl } : {}),
+});
 export const axiosSub: AxiosInstance = axios.create(defaultClientConfig);
 export const axiosAnalytics: AxiosInstance = axios.create(defaultClientConfig);
 

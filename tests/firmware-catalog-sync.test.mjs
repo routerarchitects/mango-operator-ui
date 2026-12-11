@@ -3,43 +3,30 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import { QueryClient, QueryObserver, environmentManager } from '@tanstack/query-core';
+import { createApiLoader } from './load-api-module.mjs';
 
-const devicesApiSource = fs.readFileSync(new URL('../src/api/devices.ts', import.meta.url), 'utf8');
-
-const loadFirmwareCatalogModule = ({ axiosFms, queryClient, useQueryImpl, useMutationImpl }) => {
-  const start = devicesApiSource.indexOf('export const FIRMWARE_CATALOG_STALE_TIME_MS');
-  const end = devicesApiSource.indexOf('export interface DeviceCommandAuthRequest');
-  assert.notEqual(start, -1, 'FIRMWARE_CATALOG_STALE_TIME_MS must be exported from src/api/devices.ts');
-  assert.notEqual(end, -1, 'DeviceCommandAuthRequest marker must exist in src/api/devices.ts');
-
-  const slice = devicesApiSource.slice(start, end);
-  const compiled = ts.transpileModule(slice, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2023,
-      esModuleInterop: true,
+const loadFirmwareCatalogModule = ({
+  axiosFms,
+  queryClient,
+  useQueryImpl = (options) => options,
+  useMutationImpl = (options) => options,
+  flavor = 'mango-fms',
+}) => {
+  const load = createApiLoader({
+    runtimeEnv: {
+      VITE_FMS_FLAVOR: flavor,
+      VITE_UCENTRALFMS_URL: 'https://fms.example.test',
     },
-  }).outputText;
-
-  const exports = {};
-  const fn = new Function(
-    'exports',
-    'axiosFms',
-    'useQueryClient',
-    'useQuery',
-    'useMutation',
-    'useMemo',
-    compiled
-  );
-  fn(
-    exports,
-    axiosFms,
-    () => queryClient,
-    useQueryImpl ?? ((opts) => opts),
-    useMutationImpl ?? ((opts) => opts),
-    (factory) => factory()
-  );
-  return exports;
+    moduleOverrides: {
+      '@tanstack/react-query': {
+        useQueryClient: () => queryClient,
+        useQuery: useQueryImpl,
+        useMutation: useMutationImpl,
+      },
+    },
+  });
+  Object.assign(load('client').axiosFms, axiosFms);
+  return load('fms/catalog');
 };
 
 const loadMissingFirmwareBadge = () => {
@@ -103,12 +90,13 @@ const createTestClient = () => new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: Infinity } },
 });
 
-const observeCatalog = (axiosFms, client = createTestClient()) => {
+const observeCatalog = (axiosFms, client = createTestClient(), flavor) => {
   let options;
   let observer;
   const mod = loadFirmwareCatalogModule({
     axiosFms,
     queryClient: client,
+    flavor,
     useQueryImpl: (queryOptions) => {
       options = queryOptions;
       return observer?.getCurrentResult() ?? {};
@@ -163,6 +151,26 @@ test('older FMS deviceSet=true response without missingDeviceSet succeeds cleanl
     assert.equal(mergedCatalog.missingDeviceTypes.size, 0);
   } finally {
     client.clear();
+  }
+});
+
+test('owfms ignores missingDeviceSet even when the response includes it', async () => {
+  const available = makeDeviceSetPayload({ ap: ['legacy_ap'] });
+  const missing = makeDeviceSetPayload({ switch: ['missing_switch'] });
+  for (const missingDeviceSet of [missing, 'malformed']) {
+    const { mod, observer, client } = observeCatalog({
+      get: async () => ({ data: { ...available, missingDeviceSet } }),
+    }, createTestClient(), 'owfms');
+    try {
+      await observer.refetch();
+      const { mergedCatalog, failures } = mod.useMergedDeviceTypeCatalog();
+      assert.deepEqual(failures, []);
+      assert.deepEqual(mergedCatalog.deviceTypesByClass, { ap: ['legacy_ap'] });
+      assert.deepEqual(mergedCatalog.deviceTypes, ['legacy_ap']);
+      assert.equal(mergedCatalog.missingDeviceTypes.size, 0);
+    } finally {
+      client.clear();
+    }
   }
 });
 
@@ -322,6 +330,8 @@ test('firmware upload and delete mutations invalidate catalog queries', async ()
   assert.deepEqual(invalidated, [
     ['firmware-device-catalog'],
     ['available-firmware'],
+    ['fms', 'firmware-age'],
+    ['fms', 'device-report'],
   ]);
 
   invalidated.length = 0;
@@ -336,6 +346,8 @@ test('firmware upload and delete mutations invalidate catalog queries', async ()
   assert.deepEqual(invalidated, [
     ['firmware-device-catalog'],
     ['available-firmware'],
+    ['fms', 'firmware-age'],
+    ['fms', 'device-report'],
   ]);
 });
 

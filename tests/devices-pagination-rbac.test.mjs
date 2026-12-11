@@ -950,29 +950,12 @@ test('DeviceFirmwareUpgradeModal resolves authoritative SKU and retrieves real F
     'Must query FMS using useGetAvailableFirmware hook'
   );
 
-  // Verify devices.ts exports the FMS hook and queries firmwares?deviceType=
+  // Existing callers can still import the FMS hook from devices.ts.
   const apiPath = path.join(ROOT_DIR, 'src', 'api', 'devices.ts');
   const apiContent = fs.readFileSync(apiPath, 'utf-8');
   assert.ok(
     apiContent.includes('useGetAvailableFirmware'),
     'devices.ts must export useGetAvailableFirmware'
-  );
-  assert.ok(
-    apiContent.includes('firmwares?deviceType='),
-    'devices.ts must query firmwares?deviceType= from FMS'
-  );
-  assert.ok(
-    apiContent.includes('&offset=${offset}') && apiContent.includes('while (batch.length === limit)'),
-    'FMS firmware loading must paginate until the final partial page'
-  );
-  const firmwareLoader = apiContent.slice(
-    apiContent.indexOf('export const getAvailableFirmwares'),
-    apiContent.indexOf('export const useGetAvailableFirmware')
-  );
-  assert.strictEqual(
-    firmwareLoader.includes('catch ('),
-    false,
-    'FMS failures must reach React Query instead of being converted to an empty catalog'
   );
   assert.ok(
     modalContent.includes('isFirmwareError') && modalContent.includes('Failed to Load Firmware Catalog'),
@@ -1102,8 +1085,8 @@ test('DeviceConfigTab implements all 6 OWPROV provisioning subtabs and all 11 Ma
   const typesPath = path.join(ROOT_DIR, 'src', 'types', 'device.ts');
   const typesContent = fs.readFileSync(typesPath, 'utf-8');
   assert.ok(
-    typesContent.includes("export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity';"),
-    'DeviceWorkspaceTab must only include overview, configuration, activity'
+    typesContent.includes("export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity' | 'firmware';"),
+    'DeviceWorkspaceTab must include Overview, Configuration, Activity, and Firmware'
   );
 });
 
@@ -1120,11 +1103,6 @@ test('Device Type and Device Group options integrate with FMS firmwares?deviceSe
     devicesApiContent.includes("useMergedDeviceTypeCatalog"),
     'devices.ts must export useMergedDeviceTypeCatalog'
   );
-  assert.ok(
-    devicesApiContent.includes('firmwares?deviceSet=true'),
-    'devices.ts must query axiosFms firmwares?deviceSet=true matching OWPROV'
-  );
-
   // Verify MainConfigSubTab consumes useMergedDeviceTypeCatalog for dynamic deviceClasses & deviceTypesByClass
   const mainTabPath = path.join(
     ROOT_DIR,
@@ -1650,17 +1628,6 @@ test('Device group persistence aligns with OWPROV platform contract and eliminat
     mainTabContent.includes('hardwareSelectionChanged') &&
       mainTabContent.includes('!getTypesForGroup(deviceGroup).includes(deviceType)'),
     'Hardware changes must be rejected unless the selected SKU exists in the current FMS catalog'
-  );
-
-  const devicesApiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
-  const catalogLoader = devicesApiContent.slice(
-    devicesApiContent.indexOf('const getFirmwareDeviceSet'),
-    devicesApiContent.indexOf('export interface MergedDeviceTypeCatalog')
-  );
-  assert.strictEqual(
-    catalogLoader.includes('catch ('),
-    false,
-    'FMS device catalog failures must be visible to the form instead of enabling stale fallback SKUs'
   );
 
   // 4. Save-then-reload simulation test

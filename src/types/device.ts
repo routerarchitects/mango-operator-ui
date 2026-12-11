@@ -1,5 +1,5 @@
 export type DevicesMainTab = 'all' | 'dashboard' | 'blacklist';
-export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity';
+export type DeviceWorkspaceTab = 'overview' | 'configuration' | 'activity' | 'firmware';
 export type DeviceConfigSubTab = 'main' | 'special' | 'computed' | 'overrides' | 'notes' | 'state';
 
 export interface DeviceNote {

@@ -12,10 +12,11 @@ import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { toaster } from '@/components/ui/toaster';
 import { getApiErrorMessage } from '@/api/errors';
+import { isFmsEndpointMissing } from '@/api/fms/errors';
 import { useUpgradeFirmware, useGetAvailableFirmware } from '@/api/devices';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { ToggleSwitch } from '@/pages/Configuration/components/ConfigurationSectionsCard/ToggleSwitch';
-import { formatBytes } from '@/pages/Devices/components/DeviceFleetTable/deviceTableHelpers';
+import { formatBytes } from '@/utils/format';
 import type { UnifiedFleetDevice } from '@/types/device';
 
 export interface DeviceFirmwareUpgradeModalProps {
@@ -49,6 +50,8 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
     return '';
   }, [device.compatible, device.deviceType, device.model]);
 
+  const fmsEndpointMissing = isFmsEndpointMissing();
+
   // Retrieve available firmwares from FMS for authoritative SKU
   const {
     data: fmsFirmwares = [],
@@ -56,7 +59,7 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
     isError: isFirmwareError,
     error: firmwareError,
     refetch: refetchFirmware,
-  } = useGetAvailableFirmware(deviceSku);
+  } = useGetAvailableFirmware(isOpen && !fmsEndpointMissing ? deviceSku : undefined);
 
   const upgradeMutation = useUpgradeFirmware();
 
@@ -181,7 +184,11 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
 
         {/* Body matching OWGW */}
         <Box p={6}>
-          {!deviceSku ? (
+          {fmsEndpointMissing ? (
+            <Text fontSize="13px" color={themeColors.text.muted}>
+              Firmware Management Service endpoint is not configured.
+            </Text>
+          ) : !deviceSku ? (
             <VStack py={12} gap={3} textAlign="center">
               <Icon name="alertTriangle" size={26} color="#d97706" />
               <Text fontSize="14px" fontWeight="700" color="#92400e">

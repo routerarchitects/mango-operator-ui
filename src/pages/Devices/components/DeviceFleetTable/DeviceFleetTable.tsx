@@ -13,6 +13,7 @@ import {
 } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
+import { formatBytes } from '@/utils/format';
 import { useDevicesUiStore } from '@/stores/devicesUiStore';
 import {
   usePaginatedFleetDevices,
@@ -25,11 +26,14 @@ import {
   useLaunchRttySession,
 } from '@/api/devices';
 import { getApiErrorMessage } from '@/api/errors';
+import { normalizeFmsSerial, useFleetFirmwareAge } from '@/api/fms/devices';
+import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { toaster } from '@/components/ui/toaster';
 import { DevicePaginationControls } from './DevicePaginationControls';
 import { DeviceRowActions, type FleetDeviceMenuAction } from './DeviceRowActions';
 import { DeviceConnectionBadge } from './DeviceConnectionBadge';
+import { FirmwareAgeBadge } from '../common/FirmwareAgeBadge';
 import { DeviceActionConfirmModal } from '../common/DeviceActionConfirmModal';
 import { DeviceQuickConfigModal } from '../DeviceWorkspace/modals/DeviceQuickConfigModal';
 import { DeviceWifiScanModal } from '../DeviceWorkspace/modals/DeviceWifiScanModal';
@@ -42,7 +46,6 @@ import { DeviceScriptModal } from '../DeviceWorkspace/modals/DeviceScriptModal';
 import { DeviceReEnrollModal } from '../DeviceWorkspace/modals/DeviceReEnrollModal';
 import { DeviceExportStatsModal } from '../DeviceWorkspace/modals/DeviceExportStatsModal';
 import {
-  formatBytes,
   formatUptimeDuration,
   formatCertExpiry,
   formatRelative,
@@ -136,6 +139,9 @@ export const DeviceFleetTable: React.FC = () => {
       );
     });
   }, [devices, statusFilter, searchQuery]);
+
+  const visiblePageSerials = filteredDevices.map((device) => device.serialNumber);
+  const { data: firmwareAges, error: firmwareAgeError } = useFleetFirmwareAge(visiblePageSerials, !isError);
 
   const handleCopyIp = (e: React.MouseEvent, ip: string) => {
     e.stopPropagation();
@@ -528,9 +534,12 @@ export const DeviceFleetTable: React.FC = () => {
           </Flex>
         ) : (
           <Box overflowX="auto">
-            {/* Fixed columns plus horizontal row padding require a 2450px canvas. */}
-            <Box minW="2450px">
-              {/* Table Header: All 24 Columns */}
+            {isFmsBootstrapPendingError(firmwareAgeError) && (
+              <Text role="status" px={3} py={2} bg="#eff6ff" color="#1e40af" fontSize="13px">
+                Initial FMS inventory bootstrap in progress. Retrying automatically…
+              </Text>
+            )}
+            <Box minW="2570px">
               <Flex
                 bg="#f8fafc"
                 borderBottom="1px solid"
@@ -551,6 +560,7 @@ export const DeviceFleetTable: React.FC = () => {
                 <Box w="85px" minW="85px" flexShrink={0} textAlign="center">Load</Box>
                 <Box w="65px" minW="65px" flexShrink={0} textAlign="center">Temp</Box>
                 <Box w="220px" minW="220px" flexShrink={0}>Revision</Box>
+                <Box w="120px" minW="120px" flexShrink={0}>Firmware Age</Box>
                 <Box w="160px" minW="160px" flexShrink={0}>Type</Box>
                 <Box w="160px" minW="160px" flexShrink={0}>IP</Box>
                 <Box w="190px" minW="190px" flexShrink={0}>Provisioning</Box>
@@ -722,6 +732,10 @@ export const DeviceFleetTable: React.FC = () => {
                           {getRevision(dev.firmware)}
                         </span>
                       </span>
+                    </Box>
+
+                    <Box w="120px" minW="120px" flexShrink={0}>
+                      <FirmwareAgeBadge age={firmwareAges?.[normalizeFmsSerial(dev.serialNumber)]} />
                     </Box>
 
                     {/* 8. Type */}
