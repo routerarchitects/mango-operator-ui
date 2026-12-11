@@ -89,7 +89,8 @@ Environment variables are resolved at runtime first via `window._env_` (generate
 | Missing device types (`missingDeviceSet`) | No | Yes |
 | Strict `ageKnown` flag on `firmwareAge` | No (`latest \|\| age !== 0`) | Yes (`ageKnown === true`) |
 | Fleet Revisions & Inventory Health tabs | No | Yes |
-| Firmware Report tab (`deviceReport`) | Yes | No |
+| Firmware Report tab (`deviceReport`) | Yes | Yes, with a report-enabled Mango FMS backend |
+| Firmware Report registration, first-contact, Venue, and Platform counts | No | Yes |
 
 #### Switching FMS Flavors
 

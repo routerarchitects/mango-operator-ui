@@ -71,7 +71,7 @@ test('Firmware honors supported deep links and falls back to Catalog for a restr
   const mango = await renderFirmwarePage('/firmware?tab=revisions');
   assert.match(mango, /<button[^>]*aria-selected="true"[^>]*>Fleet Revisions<\/button>/);
   assert.match(mango, /Inventory Health/);
-  assert.doesNotMatch(mango, /Firmware Report/);
+  assert.match(mango, /Firmware Report/);
 
   window._env_.VITE_FMS_FLAVOR = 'owfms';
   const legacy = await renderFirmwarePage('/firmware?tab=revisions');
