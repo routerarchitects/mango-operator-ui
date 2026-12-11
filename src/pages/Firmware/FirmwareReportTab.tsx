@@ -1,4 +1,5 @@
 import {
+  Alert,
   Badge,
   Box,
   Button,
@@ -14,9 +15,12 @@ import {
 import { getApiErrorMessage } from '@/api/errors';
 import { getFmsCapabilities } from '@/api/fms/capabilities';
 import { useDeviceReport } from '@/api/fms/devices';
+import { hasFmsResponseStatus, isFmsBootstrapPendingError } from '@/api/fms/errors';
+import { normalizeFmsPlatform } from '@/api/fms/normalization';
 import type { FmsReportCount } from '@/api/fms/types';
 import { Icon, type IconName } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
+import { formatFirmwarePlatform } from './firmwareFormat';
 
 interface DistributionConfig {
   label: string;
@@ -26,6 +30,7 @@ interface DistributionConfig {
   accentColor: string;
   barColor: string;
   mono?: boolean;
+  formatTag?: (tag: string) => string;
   rows: FmsReportCount[];
 }
 
@@ -38,7 +43,7 @@ const percentOf = (part: number, total: number): number =>
 const getStatusBarColor = (tag: string, fallback: string): string => {
   const normalized = tag.trim().toLowerCase();
   if (normalized === 'connected' || normalized === 'online') return '#16a34a';
-  if (normalized === 'disconnected' || normalized === 'offline') return '#dc2626';
+  if (normalized === 'disconnected' || normalized === 'offline' || normalized === 'not connected') return '#dc2626';
   if (normalized === 'unknown') return '#64748b';
   return fallback;
 };
@@ -58,6 +63,25 @@ const cardProps = {
 
 export const FirmwareReportTab = () => {
   const { data, error, isError, isPending, isFetching, refetch } = useDeviceReport();
+  const legacyReport = getFmsCapabilities().flavor === 'owfms';
+
+  if (!legacyReport && isFmsBootstrapPendingError(error)) {
+    return (
+      <Alert.Root status="info">
+        <Alert.Indicator />
+        <Alert.Description>Initial FMS inventory bootstrap in progress. Retrying automatically…</Alert.Description>
+      </Alert.Root>
+    );
+  }
+
+  if (!legacyReport && hasFmsResponseStatus(error, 404)) {
+    return (
+      <Alert.Root status="info">
+        <Alert.Indicator />
+        <Alert.Description>Firmware Report is unavailable on this version of Mango FMS.</Alert.Description>
+      </Alert.Root>
+    );
+  }
 
   if (isError) {
     return (
@@ -95,12 +119,16 @@ export const FirmwareReportTab = () => {
   const olderKnownCount = Math.max(0, totalDevices - latestCount - unknownCount);
   const latestPct = percentOf(latestCount, totalDevices);
   const unknownPct = percentOf(unknownCount, totalDevices);
-  const olderKnownPct = Math.max(0, 100 - latestPct - unknownPct);
-  const legacyReport = getFmsCapabilities().flavor === 'owfms';
-  const olderLabel = legacyReport ? 'Older / Unmatched Firmware' : 'Older Known Firmware';
+  const olderKnownPct = percentOf(olderKnownCount, totalDevices);
+  const olderLabel = legacyReport ? 'Older / Unmatched Firmware' : 'Known Non-Latest Firmware';
   const olderSubtitle = legacyReport
     ? 'Older cataloged builds or device types without a catalog match'
-    : 'Cataloged builds eligible for upgrade';
+    : 'Cataloged revisions that differ from the designated latest build';
+  const registrationCounts = [
+    { label: 'Registered Devices', value: data.numberOfRegisteredDevices, subtitle: 'Devices with an active registration' },
+    { label: 'Unregistered Devices', value: data.numberOfUnregisteredDevices, subtitle: 'Gateway-observed devices without an active registration' },
+    { label: 'Awaiting First Connection', value: data.numberOfRegisteredDevicesNeverConnected, subtitle: 'Registered devices with no recorded contact for their current registration' },
+  ];
 
   const summary = [
     {
@@ -131,11 +159,20 @@ export const FirmwareReportTab = () => {
     {
       label: 'Unknown Firmware',
       value: unknownCount.toLocaleString(),
-      subtitle: `${unknownPct}% uncataloged revisions`,
+      subtitle: legacyReport ? `${unknownPct}% uncataloged revisions` : `${unknownPct}% without a firmware age comparison`,
       icon: 'alertTriangle' as const,
       iconBg: unknownCount > 0 ? '#fef3c7' : '#f8fafc',
       iconColor: unknownCount > 0 ? '#d97706' : '#64748b',
     },
+    ...registrationCounts.flatMap(({ label, value, subtitle }) => value == null ? [] : [{
+      label,
+      value: value.toLocaleString(),
+      subtitle,
+      icon: 'device' as const,
+      iconBg: '#eff6ff',
+      iconColor: themeColors.brand.accent,
+      isTimestamp: false,
+    }]),
   ];
 
   const distributions: DistributionConfig[] = [
@@ -189,6 +226,30 @@ export const FirmwareReportTab = () => {
       rows: data.endPoints,
     },
   ];
+  if (data.venues) {
+    distributions.push({
+      label: 'Venues',
+      subtitle: 'Devices by assigned Venue',
+      icon: 'network',
+      accentBg: '#eff6ff',
+      accentColor: '#1d4ed8',
+      barColor: themeColors.brand.accent,
+      formatTag: (tag) => tag === 'unassigned' ? 'Unassigned' : tag,
+      rows: data.venues,
+    });
+  }
+  if (data.platforms) {
+    distributions.push({
+      label: 'Platforms',
+      subtitle: 'Devices by hardware category',
+      icon: 'layers',
+      accentBg: '#f0fdfa',
+      accentColor: '#0f766e',
+      barColor: '#0d9488',
+      formatTag: (tag) => tag === 'unknown' ? 'Unknown' : formatFirmwarePlatform(normalizeFmsPlatform(tag)),
+      rows: data.platforms,
+    });
+  }
 
   return (
     <VStack align="stretch" gap={5}>
@@ -258,7 +319,7 @@ export const FirmwareReportTab = () => {
                   Firmware Compliance Breakdown
                 </Heading>
                 <Text fontSize="12px" color={themeColors.text.muted} mt={0.5}>
-                  Share of devices running latest, older cataloged, or unknown builds
+                  Share of devices by firmware adoption
                 </Text>
               </Box>
             </HStack>
@@ -316,7 +377,7 @@ export const FirmwareReportTab = () => {
                     Unknown Firmware
                   </Text>
                   <Text fontSize="11px" color={unknownCount > 0 ? '#b91c1c' : themeColors.text.muted}>
-                    Revisions not matched to catalog entries
+                    {legacyReport ? 'Revisions not matched to catalog entries' : 'Firmware age comparison unavailable'}
                   </Text>
                 </Box>
               </HStack>
@@ -327,7 +388,7 @@ export const FirmwareReportTab = () => {
           </VStack>
         </Box>
 
-        {distributions.map(({ label, subtitle, icon, accentBg, accentColor, barColor, mono, rows }) => {
+        {distributions.map(({ label, subtitle, icon, accentBg, accentColor, barColor, mono, formatTag, rows }) => {
           const sortedRows = [...rows].sort((a, b) => b.value - a.value);
           const distTotal = totalCount(sortedRows) || totalDevices;
 
@@ -390,7 +451,7 @@ export const FirmwareReportTab = () => {
                               fontWeight="600"
                               color={themeColors.text.primary}
                             >
-                              {tag || '—'}
+                              {(formatTag ? formatTag(tag) : tag) || '—'}
                             </Table.Cell>
                             <Table.Cell>
                               <HStack gap={2} align="center">

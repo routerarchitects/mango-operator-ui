@@ -70,7 +70,7 @@ test('FMS capabilities expose shared reporting and the selected flavor’s catal
     supportsAgeKnownFlag: true,
     supportsFleetRevisions: true,
     supportsInventoryHealth: true,
-    supportsDeviceReport: false,
+    supportsDeviceReport: true,
   });
   assert.deepEqual(getFmsCapabilities('owfms'), {
     flavor: 'owfms',
