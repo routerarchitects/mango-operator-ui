@@ -44,8 +44,8 @@ function setup(t, flavor, url, respond, respondProv) {
   const mockApi = (client, respondWith) => {
     client.defaults.headers.common.Authorization = 'Bearer test-token';
     client.defaults.adapter = async (config) => {
-      const { data, status = 200 } = respondWith(config, new URL(client.getUri(config)));
-      const response = { config, data, status, headers: {} };
+      const { data, status = 200, headers = {} } = respondWith(config, new URL(client.getUri(config)));
+      const response = { config, data, status, headers };
       if (status >= 400) throw new AxiosError(`Status ${status}`, undefined, config, undefined, response);
       return response;
     };
@@ -104,7 +104,7 @@ test('Firmware Report retries during Mango FMS bootstrap and renders results aft
   let inventoryReady = false;
   const { client, render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => inventoryReady
     ? { data: { snapshot: 1735000000, numberOfDevices: 0 } }
-    : { status: 503, data: { ErrorDescription: 'Inventory is unavailable or bootstrapping' } });
+    : { status: 503, data: { code: 'INVENTORY_BOOTSTRAP_PENDING' } });
   await loadQueries();
 
   assert.match(render(), /Initial FMS inventory bootstrap in progress/);
@@ -117,6 +117,45 @@ test('Firmware Report retries during Mango FMS bootstrap and renders results aft
   assert.match(render(), /Total Devices<\/dt><dd[^>]*>0</);
   assert.doesNotMatch(render(), /bootstrap in progress|Known Non-Latest Firmware: 100%/);
   assert.equal(query.options.refetchInterval(query), false);
+});
+
+test('Firmware Report gives a bounded retry on overload without starting bootstrap polling', async (t) => {
+  let requests = 0;
+  const { client, render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => {
+    requests++;
+    return { status: 429, headers: { 'retry-after': '0' }, data: { code: 'DEVICE_REPORT_BUSY' } };
+  });
+  await loadQueries();
+
+  assert.equal(requests, 2);
+  assert.match(render(), /The firmware report is busy/);
+  const query = client.getQueryCache().find({ queryKey: ['fms', 'device-report'] });
+  assert.equal(query.options.refetchInterval(query), false);
+  query.state.error.response.headers['retry-after'] = '7';
+  assert.equal(query.options.retryDelay(0, query.state.error), 7_000);
+});
+
+test('Firmware Report distinguishes other 503 responses from bootstrap', async (t) => {
+  for (const [flavor, code, message, retries] of [
+    ['mango-fms', 'DATABASE_UNAVAILABLE', /Mango FMS is temporarily unavailable/, true],
+    ['mango-fms', 'INVENTORY_UNAVAILABLE', /Firmware inventory is unavailable/, false],
+    ['mango-fms', 'DEVICE_REPORT_TIMEOUT', /The firmware report timed out/, true],
+    ['mango-fms', undefined, /Mango FMS is temporarily unavailable/, true],
+    ['owfms', undefined, /Could not load the firmware report/, true],
+  ]) {
+    const { client, render } = setup(t, flavor, '/firmware?tab=report', () => ({
+      status: 503,
+      data: { code, ErrorDescription: 'Unavailable' },
+    }));
+    render();
+    const query = client.getQueryCache().find({ queryKey: ['fms', 'device-report'] });
+    await assert.rejects(query.fetch({ ...query.options, retryDelay: 0 }));
+    assert.match(render(), message);
+    assert.doesNotMatch(render(), /bootstrap in progress/);
+    assert.equal(query.options.refetchInterval(query), false);
+    assert.equal(query.options.retry(0, query.state.error), retries);
+    assert.equal(query.options.retry(2, query.state.error), false);
+  }
 });
 
 test('Firmware Report shows Venue names, distinguishes duplicates, and keeps unresolved IDs', async (t) => {

@@ -2,7 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { axiosFms, axiosMdu } from '../client';
 import { normalizeSerial } from '../serial';
 import { getFmsCapabilities } from './capabilities';
-import { hasFmsResponseStatus, isFmsBootstrapPendingError, isFmsEndpointMissing } from './errors';
+import {
+  getDeviceReportRetryDelay, getFmsErrorCode, hasFmsResponseStatus, isDeviceReportBootstrapPending,
+  isFmsBootstrapPendingError, isFmsEndpointMissing,
+} from './errors';
 import { normalizeFmsPlatform, normalizeOffsetPage } from './normalization';
 import type {
   DeviceReportSummary, FirmwareAgeStatus, FleetRevisionPage, FmsDeviceListPage,
@@ -289,8 +292,17 @@ export const useDeviceReport = (enabled = true) => {
     queryKey: ['fms', 'device-report'],
     queryFn: ({ signal }) => getDeviceReport(signal),
     enabled: enabled && capabilities.supportsDeviceReport && !isFmsEndpointMissing(),
-    refetchInterval: usesInventoryBootstrap ? bootstrapQueryOptions.refetchInterval : false,
-    retry: (failureCount, error) => !hasFmsResponseStatus(error, 404) &&
-      (usesInventoryBootstrap ? bootstrapQueryOptions.retry(failureCount, error) : failureCount < 2),
+    refetchInterval: ({ state }) => usesInventoryBootstrap && isDeviceReportBootstrapPending(state.error) ? 5_000 : false,
+    retry: (failureCount, error) => {
+      if (hasFmsResponseStatus(error, 404)) return false;
+      if (usesInventoryBootstrap) {
+        if (isDeviceReportBootstrapPending(error) || getFmsErrorCode(error) === 'INVENTORY_UNAVAILABLE') return false;
+        if (hasFmsResponseStatus(error, 429)) return failureCount < 1;
+      }
+      return failureCount < 2;
+    },
+    retryDelay: (attempt, error) => usesInventoryBootstrap && hasFmsResponseStatus(error, 429)
+      ? getDeviceReportRetryDelay(error)
+      : Math.min(1_000 * 2 ** attempt, 30_000),
   });
 };
