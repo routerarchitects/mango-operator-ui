@@ -116,6 +116,7 @@ for (const flavor of ['mango-fms', 'owfms']) {
       revision,
       uri: `https://firmware.example.test/${i}.bin`,
       ...(flavor === 'mango-fms' && { isRC }),
+      ...(i === 0 && (flavor === 'mango-fms' ? { platform: 'ap' } : { deviceClass: 'ap' })),
     }));
     const { load, loadQueries, render } = setup(t, flavor, {
       fms: ({ url }) => {
@@ -144,6 +145,10 @@ for (const flavor of ['mango-fms', 'owfms']) {
     const currentRow = rows.find((row) => row.includes(running));
     const availableRow = rows.find((row) => row.includes(candidate));
     assert.match(currentRow, /<button[^>]*disabled=""[^>]*>Current Firmware<\/button>/);
+    assert.match(currentRow, /title="Device Type"[^>]*>edgecore_eap101<\/span>/);
+    assert.match(currentRow, /title="Platform"[^>]*>AP<\/span>/);
+    assert.match(currentRow, /title="Release Candidate"[^>]*>RC<\/span>/);
+    assert.match(availableRow, />Unknown platform<\/span>/);
     assert.match(availableRow, /<button[^>]*>Upgrade<\/button>/);
     assert.doesNotMatch(availableRow, /<button[^>]*disabled/);
     assert.ok(!page.includes(devRevision));
