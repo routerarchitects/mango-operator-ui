@@ -16,7 +16,7 @@ import { isProvAvailable } from '@/api/endpoints';
 import { getApiErrorMessage } from '@/api/errors';
 import { getFmsCapabilities } from '@/api/fms/capabilities';
 import { useDeviceReport } from '@/api/fms/devices';
-import { hasFmsResponseStatus, isFmsBootstrapPendingError } from '@/api/fms/errors';
+import { getFmsErrorCode, hasFmsResponseStatus, isDeviceReportBootstrapPending } from '@/api/fms/errors';
 import { normalizeFmsPlatform } from '@/api/fms/normalization';
 import type { FmsReportCount } from '@/api/fms/types';
 import { useGetEntities, useGetVenues } from '@/api/users';
@@ -88,7 +88,7 @@ export const FirmwareReportTab = () => {
     return (venueNameCounts.get(name) ?? 0) > 1 && entityName ? `${name} · ${entityName}` : name;
   };
 
-  if (!legacyReport && isFmsBootstrapPendingError(error)) {
+  if (!legacyReport && isDeviceReportBootstrapPending(error)) {
     return (
       <Alert.Root status="info">
         <Alert.Indicator />
@@ -107,6 +107,21 @@ export const FirmwareReportTab = () => {
   }
 
   if (isError) {
+    let message = getApiErrorMessage(error, 'Could not load the firmware report.');
+    if (!legacyReport && hasFmsResponseStatus(error, 429)) {
+      message = 'The firmware report is busy. Try again shortly.';
+    } else if (!legacyReport && hasFmsResponseStatus(error, 503)) {
+      switch (getFmsErrorCode(error)) {
+        case 'INVENTORY_UNAVAILABLE':
+          message = 'Firmware inventory is unavailable.';
+          break;
+        case 'DEVICE_REPORT_TIMEOUT':
+          message = 'The firmware report timed out. Try again shortly.';
+          break;
+        default:
+          message = 'Mango FMS is temporarily unavailable. Try again shortly.';
+      }
+    }
     return (
       <Box p={6} bg="#fef2f2" border="1px solid #fecaca" borderRadius="10px" textAlign="center" role="alert">
         <VStack gap={3}>
@@ -114,7 +129,7 @@ export const FirmwareReportTab = () => {
             Could not load the firmware report
           </Text>
           <Text fontSize="13px" color="#b91c1c">
-            {getApiErrorMessage(error, 'Could not load the firmware report.')}
+            {message}
           </Text>
           <Button size="sm" colorPalette="red" variant="outline" loading={isFetching} onClick={() => void refetch()}>
             Retry
