@@ -373,6 +373,8 @@ export const useDeleteFirmware = () => {
 export interface FmsFirmwareItem {
   id?: string;
   deviceType?: string;
+  platform?: string;
+  deviceClass?: string;
   revision?: string;
   uri?: string;
   imageDate?: number | string;

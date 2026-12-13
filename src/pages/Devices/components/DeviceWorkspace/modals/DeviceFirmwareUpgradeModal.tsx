@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
+  Badge,
   Box,
   Button,
   Flex,
@@ -15,9 +16,11 @@ import { getApiErrorMessage } from '@/api/errors';
 import { getFmsCapabilities } from '@/api/fms/capabilities';
 import { isLegacyReleaseCandidate, type FmsFirmwareItem } from '@/api/fms/catalog';
 import { isFmsEndpointMissing } from '@/api/fms/errors';
+import { normalizeFmsPlatform } from '@/api/fms/normalization';
 import { useUpgradeFirmware, useGetAvailableFirmware } from '@/api/devices';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { ToggleSwitch } from '@/pages/Configuration/components/ConfigurationSectionsCard/ToggleSwitch';
+import { formatFirmwarePlatform } from '@/pages/Firmware/firmwareFormat';
 import { formatBytes } from '@/utils/format';
 import type { UnifiedFleetDevice } from '@/types/device';
 import { getRevision } from '../../DeviceFleetTable/deviceTableHelpers';
@@ -27,6 +30,9 @@ export interface DeviceFirmwareUpgradeModalProps {
   onClose: () => void;
   device: UnifiedFleetDevice;
 }
+
+const firmwareRC = (firmware: FmsFirmwareItem, legacy: boolean) =>
+  firmware.isRC ?? (legacy ? isLegacyReleaseCandidate(firmware.revision ?? '') : undefined);
 
 export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProps> = ({
   isOpen,
@@ -86,8 +92,7 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
       return Number.isNaN(parsed) ? 0 : parsed;
     };
     return fmsFirmwares
-      .filter((fw) => showDevFirmware ||
-        (fw.isRC ?? (legacyFirmware && isLegacyReleaseCandidate(fw.revision ?? ''))))
+      .filter((fw) => showDevFirmware || firmwareRC(fw, legacyFirmware))
       .sort((a, b) => imageDateValue(b.imageDate) - imageDateValue(a.imageDate));
   }, [fmsFirmwares, legacyFirmware, showDevFirmware]);
 
@@ -273,6 +278,8 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
                       filteredFirmwares.map((fw, idx) => {
                         const isCurrentUpgrading = upgradingUri === fw.uri;
                         const isCurrent = isRunningRevision(fw.revision);
+                        const platform = normalizeFmsPlatform(fw.platform) ?? normalizeFmsPlatform(fw.deviceClass);
+                        const releaseCandidate = firmwareRC(fw, legacyFirmware);
                         return (
                           <tr key={fw.id || fw.uri || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
                             <td style={{ padding: '10px 4px', color: '#334155' }}>
@@ -282,7 +289,25 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
                               {formatBytes(fw.size)}
                             </td>
                             <td style={{ padding: '10px 4px', fontFamily: 'monospace', color: '#0f172a', fontWeight: '500' }}>
-                              {fw.revision}
+                              <VStack align="start" gap={1.5}>
+                                <Text overflowWrap="anywhere">{fw.revision}</Text>
+                                <HStack gap={1} wrap="wrap">
+                                  <Badge size="sm" variant="subtle" colorPalette="gray" title="Device Type" whiteSpace="normal" overflowWrap="anywhere">
+                                    {fw.deviceType?.trim() || 'Unknown device type'}
+                                  </Badge>
+                                  <Badge size="sm" variant="subtle" colorPalette="blue" title="Platform">
+                                    {platform ? formatFirmwarePlatform(platform) : 'Unknown platform'}
+                                  </Badge>
+                                  <Badge
+                                    size="sm"
+                                    variant="subtle"
+                                    colorPalette={releaseCandidate ? 'purple' : 'gray'}
+                                    title={releaseCandidate ? 'Release Candidate' : 'Release channel'}
+                                  >
+                                    {releaseCandidate === undefined ? 'Unknown channel' : releaseCandidate ? 'RC' : 'Dev Release'}
+                                  </Badge>
+                                </HStack>
+                              </VStack>
                             </td>
                             <td style={{ padding: '10px 4px', textAlign: 'right' }}>
                               <Button
