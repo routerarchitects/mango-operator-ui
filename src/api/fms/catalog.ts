@@ -373,11 +373,14 @@ export const useDeleteFirmware = () => {
 export interface FmsFirmwareItem {
   id?: string;
   deviceType?: string;
+  platform?: string;
+  deviceClass?: string;
   revision?: string;
   uri?: string;
   imageDate?: number | string;
   size?: number;
   digest?: string;
+  isRC?: boolean;
 }
 
 export interface FmsFirmwaresResponse {
@@ -415,6 +418,7 @@ export const useGetAvailableFirmware = (deviceType?: string) => {
     queryKey: [...AVAILABLE_FIRMWARE_KEY, clean],
     queryFn: ({ signal }) => getAvailableFirmwares(clean, signal),
     enabled: Boolean(clean),
+    staleTime: 0,
   });
 };
 
