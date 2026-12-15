@@ -418,6 +418,7 @@ export const useGetAvailableFirmware = (deviceType?: string) => {
     queryKey: [...AVAILABLE_FIRMWARE_KEY, clean],
     queryFn: ({ signal }) => getAvailableFirmwares(clean, signal),
     enabled: Boolean(clean),
+    staleTime: 0,
   });
 };
 

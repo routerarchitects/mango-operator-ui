@@ -76,11 +76,14 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
     data: fmsFirmwares = [],
     isPending: isFirmwarePending,
     isError: isFirmwareError,
+    isSuccess: isFirmwareSuccess,
+    fetchStatus: firmwareFetchStatus,
     error: firmwareError,
     refetch: refetchFirmware,
   } = useGetAvailableFirmware(isOpen && !fmsEndpointMissing ? deviceSku : undefined);
 
   const upgradeMutation = useUpgradeFirmware();
+  const catalogReady = isFirmwareSuccess && firmwareFetchStatus === 'idle';
 
   const filteredFirmwares = useMemo(() => {
     const imageDateValue = (value?: number | string): number => {
@@ -111,7 +114,7 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
   };
 
   const handleUpgrade = async (firmware: FmsFirmwareItem) => {
-    if (upgradeMutation.isPending || isRunningRevision(firmware.revision)) return;
+    if (!catalogReady || upgradeMutation.isPending || isRunningRevision(firmware.revision)) return;
     const uri = firmware.uri?.trim();
     if (!uri) {
       toaster.create({
@@ -200,6 +203,13 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
 
         {/* Body matching OWGW */}
         <Box p={6}>
+          {deviceSku && !fmsEndpointMissing && (
+            firmwareFetchStatus === 'paused' || (firmwareFetchStatus === 'fetching' && !isFirmwarePending)
+          ) && (
+            <Text mb={3} fontSize="13px" color={themeColors.text.muted} role="status">
+              {firmwareFetchStatus === 'paused' ? 'Waiting for a connection to refresh the firmware catalog.' : 'Refreshing firmware catalog…'}
+            </Text>
+          )}
           {fmsEndpointMissing ? (
             <Text fontSize="13px" color={themeColors.text.muted}>
               Firmware Management Service endpoint is not configured.
@@ -215,9 +225,11 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
               </Text>
             </VStack>
           ) : isFirmwarePending ? (
-            <Flex justify="center" align="center" py={16}>
-              <Spinner size="lg" color="#2563eb" />
-            </Flex>
+            firmwareFetchStatus !== 'paused' && (
+              <Flex justify="center" align="center" py={16}>
+                <Spinner size="lg" color="#2563eb" />
+              </Flex>
+            )
           ) : isFirmwareError ? (
             <VStack py={12} gap={3} textAlign="center">
               <Icon name="alertTriangle" size={26} color="#dc2626" />
@@ -318,7 +330,7 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
                                 color="#ffffff"
                                 _hover={{ bg: '#1d4ed8' }}
                                 onClick={() => void handleUpgrade(fw)}
-                                disabled={upgradeMutation.isPending || isCurrent || !fw.uri?.trim()}
+                                disabled={!catalogReady || upgradeMutation.isPending || isCurrent || !fw.uri?.trim()}
                               >
                                 {isCurrent ? 'Current Firmware' : isCurrentUpgrading ? 'Upgrading...' : 'Upgrade'}
                               </Button>
