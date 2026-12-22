@@ -55,7 +55,7 @@ function setup(t, flavor, { fms, mdu, configured = true, observeUpgrade = false 
       '@chakra-ui/react': {
         ...chakra,
         Button(props) {
-          if (props.children === 'Upgrade') upgradeButtons.push(props);
+          if (props.children === 'Upgrade' || props.children === 'Current Firmware') upgradeButtons.push(props);
           return h(chakra.Button, props);
         },
       },
@@ -272,6 +272,64 @@ test('upgrade revalidates cached catalog entries on reopen and blocks dispatch u
   await new Promise(setImmediate);
   assert.equal(dispatches.length, 1);
   assert.equal(dispatches[0].body.uri, available.uri);
+});
+
+test('owfms upgrade blocks both spaced and compact running revisions without collapsing distinct builds', async (t) => {
+  for (const runningCatalogRevision of ['OpenWrt / TIP-v4.2.4', 'OpenWrt/TIP-v4.2.4']) {
+    const dispatches = [];
+    const firmwares = [
+      { id: 'current', deviceType: 'edgecore_eap101', revision: runningCatalogRevision, uri: 'https://firmware.example.test/cur.bin' },
+      { id: 'suffix', deviceType: 'edgecore_eap101', revision: 'OpenWrt/TIP-v4.2.4-rc1', uri: 'https://firmware.example.test/rc1.bin' },
+      { id: 'next', deviceType: 'edgecore_eap101', revision: 'OpenWrt/TIP-v4.2.5', uri: 'https://firmware.example.test/next.bin' },
+    ];
+    const { load, loadQueries, render, upgradeButtons } = setup(t, 'owfms', {
+      observeUpgrade: true,
+      fms: () => ({ data: { firmwares } }),
+      mdu: ({ data }) => {
+        dispatches.push(JSON.parse(data));
+        return { data: {} };
+      },
+    });
+    const { DeviceFirmwareUpgradeModal } = load(`${components}/DeviceWorkspace/modals/DeviceFirmwareUpgradeModal`);
+    const props = {
+      isOpen: true,
+      onClose: () => {},
+      device: { serialNumber: serials[1], compatible: 'edgecore_eap101', firmware: 'TIP-v4.2.4' },
+    };
+    render(DeviceFirmwareUpgradeModal, props);
+    await loadQueries();
+    const page = render(DeviceFirmwareUpgradeModal, props);
+    const rows = page.match(/<tr\b[^]*?<\/tr>/g);
+    const currentRow = rows.find((row) => row.includes(runningCatalogRevision));
+    const suffixRow = rows.find((row) => row.includes('OpenWrt/TIP-v4.2.4-rc1'));
+    const nextRow = rows.find((row) => row.includes('OpenWrt/TIP-v4.2.5'));
+
+    assert.match(currentRow, /<button[^>]*disabled=""[^>]*>Current Firmware<\/button>/);
+    assert.doesNotMatch(suffixRow, /<button[^>]*disabled/);
+    assert.doesNotMatch(nextRow, /<button[^>]*disabled/);
+
+    const currentBtn = upgradeButtons.find((btn) => btn.children === 'Current Firmware');
+    assert.equal(currentBtn.disabled, true);
+    currentBtn.onClick();
+    await new Promise(setImmediate);
+    assert.equal(dispatches.length, 0);
+
+    const nextBtns = upgradeButtons.filter((btn) => btn.children === 'Upgrade');
+    assert.equal(nextBtns.length, 2);
+    assert.equal(nextBtns.every((btn) => btn.disabled === false), true);
+  }
+});
+
+test('isMatchingFirmwareRevision keeps exact matching for mango-fms and preserves distinct owfms full builds', (t) => {
+  const { load } = setup(t, 'owfms', {});
+  const { isMatchingFirmwareRevision } = load('api/fms/catalog');
+  assert.equal(isMatchingFirmwareRevision('OpenWrt / TIP-v4.2.4', 'TIP-v4.2.4', true), true);
+  assert.equal(isMatchingFirmwareRevision('OpenWrt/TIP-v4.2.4', 'TIP-v4.2.4', true), true);
+  assert.equal(isMatchingFirmwareRevision('OpenWrt/TIP-v4.2.4', 'OpenWrt / TIP-v4.2.4', true), true);
+  assert.equal(isMatchingFirmwareRevision('OtherOS / TIP-v4.2.4', 'OpenWrt / TIP-v4.2.4', true), false);
+  assert.equal(isMatchingFirmwareRevision('OpenWrt/TIP-v4.2.4-r2', 'TIP-v4.2.4', true), false);
+  assert.equal(isMatchingFirmwareRevision('OpenWrt/TIP-v4.2.4', 'TIP-v4.2.4', false), false);
+  assert.equal(isMatchingFirmwareRevision('OpenWrt / TIP-v4.2.4', 'OpenWrt / TIP-v4.2.4', false), true);
 });
 
 test('workspace Firmware shows an empty history and keeps the upgrade action available on mango-fms 404s', async (t) => {

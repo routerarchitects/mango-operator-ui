@@ -91,13 +91,14 @@ test('Firmware Report opens from a Mango FMS deep link and shows the fleet count
   const markup = render();
   assert.match(markup, /<button[^>]*aria-selected="true"[^>]*>Firmware Report<\/button>/);
   assert.deepEqual(requests, [{ url: 'deviceReport', authorization: 'Bearer test-token' }]);
-  assert.match(markup, /Registered Devices<\/dt><dd[^>]*>4</);
-  assert.match(markup, /Unregistered Devices<\/dt><dd[^>]*>1</);
+  assert.match(markup, /Registered<\/dt><dd[^>]*>4</);
+  assert.match(markup, /Unregistered<\/dt><dd[^>]*>1</);
   assert.match(markup, /Awaiting First Connection<\/dt><dd[^>]*>0</);
+  assert.match(markup, /Connected Devices<\/dt><dd[^>]*>3</);
   assert.match(markup, /Known Non-Latest Firmware/);
   assert.doesNotMatch(markup, /Cataloged builds eligible for upgrade/);
-  assert.match(markup, /<table[^>]+aria-label="Venues"[^]*?>Unassigned<\/td>/);
-  assert.match(markup, /<table[^>]+aria-label="Platforms"[^]*?>OLG<\/td>/);
+  assert.match(markup, /<table[^>]+aria-label="Venues"[^]*?>Unassigned<\/span>/);
+  assert.match(markup, /<table[^>]+aria-label="Platforms"[^]*?>OLG<\/span>/);
 });
 
 test('Firmware Report retries during Mango FMS bootstrap and renders results after readiness', async (t) => {
@@ -193,12 +194,13 @@ test('Firmware Report shows Venue names, distinguishes duplicates, and keeps unr
 
   const table = render().match(/<table[^>]+aria-label="Venues"[^]*?<\/table>/)?.[0];
   assert.ok(table);
-  assert.match(table, />Guest Lounge<\/td>/);
-  assert.match(table, />Main Lobby · Riverside Hotel<\/td>/);
-  assert.match(table, />Main Lobby · Airport Hotel<\/td>/);
-  assert.match(table, />venue-missing<\/td>[^]*?>3<\/td>/);
-  assert.match(table, />Unassigned<\/td>/);
-  assert.doesNotMatch(table, />venue-(lounge|east|west)<\/td>/);
+  assert.match(table, />Guest Lounge · Riverside Hotel<\/span>/);
+  assert.match(table, /title="Riverside Hotel \/ Guest Lounge \(venue-lounge\)"/);
+  assert.match(table, />Main Lobby · Riverside Hotel<\/span>/);
+  assert.match(table, />Main Lobby · Airport Hotel<\/span>/);
+  assert.match(table, />venue-missing<\/span>[^]*?>3<\/td>/);
+  assert.match(table, />Unassigned<\/span>/);
+  assert.doesNotMatch(table, />venue-(lounge|east|west)<\/span>/);
   assert.deepEqual(lookups, ['venue', 'entity']);
 });
 
@@ -241,12 +243,12 @@ test('Firmware Report summarizes the snapshot and its distributions in owfms', a
     for (const [label, tag, count] of [
       ['Revisions', 'fixture-r1', 7],
       ['Device Types', 'fixture_ap', 9],
-      ['Status', 'connected', 6],
+      ['Status', 'Connected', 6],
       ['OUIs', '01:02:03', 10],
       ['Endpoints', 'wss://gateway.example.test', 11],
     ]) {
       const table = markup.match(new RegExp(`<table[^>]+aria-label="${label}"[^]*?</table>`))?.[0];
-      assert.ok(table?.includes(`>${tag}</td>`));
+      assert.ok(table?.includes(`>${tag}</span>`));
       assert.ok(table?.includes(`>${count}</td>`));
     }
   }
@@ -439,4 +441,132 @@ test('Fleet Revisions tab shows bootstrap-pending notice instead of an error on 
   const markup = render();
   assert.match(markup, /Initial FMS inventory bootstrap in progress/);
   assert.doesNotMatch(markup, /Could not load fleet revisions/);
+});
+
+test('Firmware Report balances KPI rows, normalizes statuses, labels missing tags, and formats long revisions', async (t) => {
+  const longRev = 'OpenWrt 21.02-SNAPSHOT r16399+120-c67509efd7 / TIP-v2.5.0-36b5478';
+  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => ({
+    data: {
+      snapshot: Math.floor(Date.now() / 1_000) - 10,
+      numberOfDevices: 3,
+      numberOfRegisteredDevices: 3,
+      numberOfUnregisteredDevices: 0,
+      numberOfRegisteredDevicesNeverConnected: 1,
+      usingLatest: [{ tag: 'r1', value: 1 }],
+      unknownFirmwares: [{ tag: 'u1', value: 1 }],
+      revisions: [
+        { tag: longRev, value: 2 },
+        { tag: '   ', value: 1 },
+      ],
+      endPoints: [
+        { tag: '', value: 1 },
+        { tag: 'wss://gw-1.example.test', value: 2 },
+      ],
+      status: [
+        { tag: 'not connected', value: 1 },
+        { tag: 'offline', value: 1 },
+        { tag: '   ', value: 1 },
+      ],
+      deviceTypes: [{ tag: 'ap-1', value: 3 }],
+      ouis: [{ tag: '00:11:22', value: 3 }],
+    },
+  }));
+  await loadQueries();
+  const markup = render();
+
+  assert.match(markup, /Total Devices<\/dt><dd[^>]*>3</);
+  assert.match(markup, /Registered<\/dt><dd[^>]*>3</);
+  assert.match(markup, /Unregistered<\/dt><dd[^>]*>0</);
+  assert.match(markup, /Awaiting First Connection<\/dt><dd[^>]*>1</);
+  assert.match(markup, /Using Latest Firmware<\/dt><dd[^>]*>1</);
+  assert.match(markup, /Known Non-Latest Firmware<\/dt><dd[^>]*>1</);
+  assert.match(markup, /Unknown Firmware<\/dt><dd[^>]*>1</);
+  assert.match(markup, /Connected Devices<\/dt><dd[^>]*>0</);
+  assert.match(markup, /Refresh Report \(\d+s\)/);
+
+  const statusTable = markup.match(/<table[^>]+aria-label="Status"[^]*?<\/table>/)?.[0];
+  assert.match(statusTable, />Disconnected<\/span>[^]*?>67%<\/p>[^]*?>2<\/td>/);
+  assert.match(statusTable, />Unknown<\/span>[^]*?>33%<\/p>[^]*?>1<\/td>/);
+  assert.doesNotMatch(statusTable, /not connected|offline/);
+
+  const revTable = markup.match(/<table[^>]+aria-label="Revisions"[^]*?<\/table>/)?.[0];
+  assert.match(revTable, new RegExp(`title="${longRev.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>TIP-v2\\.5\\.0-36b5478</span>`));
+  assert.match(revTable, />Unknown Revision<\/span>[^]*?>33%<\/p>[^]*?>1<\/td>/);
+
+  const epTable = markup.match(/<table[^>]+aria-label="Endpoints"[^]*?<\/table>/)?.[0];
+  assert.match(epTable, />No Gateway Recorded<\/span>[^]*?>33%<\/p>[^]*?>1<\/td>/);
+});
+
+test('Firmware Report resolves sub-venue inherited parent paths and bounds large distributions with View All', async (t) => {
+  const venueRows = Array.from({ length: 10_000 }, (_, i) => ({
+    tag: `venue-${String(i).padStart(5, '0')}`,
+    value: i === 9_999 ? 25 : 1,
+  }));
+  const venues = [
+    { id: 'venue-00000', name: 'Main Lobby', entity: 'ent-child' },
+    { id: 'venue-00001', name: 'Sub Lobby', entity: '', parent: 'venue-00000' },
+  ];
+  const entities = [
+    { id: 'ent-root', name: 'Acme Corp' },
+    { id: 'ent-child', name: 'West Wing', parent: 'ent-root' },
+  ];
+
+  const { render, loadQueries } = setup(t, 'mango-fms', '/firmware?tab=report', () => ({
+    data: {
+      snapshot: 1735000000,
+      numberOfDevices: 10_024,
+      venues: venueRows,
+      revisions: Array.from({ length: 10 }, (_, i) => ({ tag: `rev-${i}`, value: i + 1 })),
+      deviceTypes: Array.from({ length: 11 }, (_, i) => ({ tag: `dt-${i}`, value: i + 1 })),
+      status: [{ tag: 'connected', value: 10_024 }],
+      ouis: [],
+      endPoints: [],
+      usingLatest: [],
+      unknownFirmwares: [],
+      totalSecondsOld: [],
+    },
+  }), ({ url }) => url === 'venue' ? { data: { venues } } : { data: { entities } });
+  await loadQueries();
+  await loadQueries();
+  await loadQueries();
+
+  const markup = render();
+  const venuesSection = markup.match(/<table[^>]+aria-label="Venues"[^]*?<\/table>/)?.[0];
+  assert.equal((venuesSection.match(/<tr\b/g)?.length ?? 0) - 1, 10);
+  assert.match(markup, /10,000 entries/);
+  assert.match(markup, /Showing top 10 of 10,000/);
+
+  const revCard = markup.split('aria-label="Revisions"')[1]?.split('aria-label="Device Types"')[0];
+  assert.doesNotMatch(revCard, /View All/);
+  const dtCard = markup.split('aria-label="Device Types"')[1]?.split('aria-label="Status"')[0];
+  assert.match(dtCard, /View All/);
+
+  const loadHelpers = createSourceLoader({ runtimeEnv: { VITE_FMS_FLAVOR: 'mango-fms' } });
+  const helpers = loadHelpers('pages/Firmware/firmwareReportHelpers');
+  assert.equal(helpers.getRefreshCooldownSeconds(1735000000, undefined, 1735000000 * 1_000 + 61_000), 0);
+  assert.equal(helpers.getRefreshCooldownSeconds(1000, undefined, 1000 * 1_000 + 15_000), 45);
+  assert.equal(helpers.getRefreshCooldownSeconds(9999999999, undefined, 1_000_000), 60);
+
+  const subVenue = helpers.formatVenueDisplay(
+    'venue-00001',
+    new Map(venues.map((v) => [v.id, v])),
+    new Map(entities.map((e) => [e.id, e])),
+  );
+  assert.equal(subVenue.label, 'Sub Lobby · Main Lobby');
+  assert.equal(subVenue.tooltip, 'Acme Corp / West Wing / Main Lobby / Sub Lobby (venue-00001)');
+
+  const derived1k = helpers.buildDistributionRows({
+    kind: 'venues',
+    rawRows: [
+      ...Array.from({ length: 975 }, (_, i) => ({ tag: `v-${i}`, value: 1 })),
+      { tag: 'v-target', value: 25 },
+    ],
+    totalDevices: 1000,
+    barColor: '#2563eb',
+  });
+  const sorted = helpers.sortDistributionRows(derived1k, 'count', 'desc');
+  const filtered = helpers.filterDistributionRows(sorted, 'v-target');
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].pct, 3);
+  assert.equal(helpers.clampPageIndex(10, filtered.length, 25), 0);
 });

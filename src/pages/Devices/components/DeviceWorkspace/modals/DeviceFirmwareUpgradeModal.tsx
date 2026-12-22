@@ -14,7 +14,11 @@ import { themeColors } from '@/theme';
 import { toaster } from '@/components/ui/toaster';
 import { getApiErrorMessage } from '@/api/errors';
 import { getFmsCapabilities } from '@/api/fms/capabilities';
-import { isLegacyReleaseCandidate, type FmsFirmwareItem } from '@/api/fms/catalog';
+import {
+  isLegacyReleaseCandidate,
+  isMatchingFirmwareRevision,
+  type FmsFirmwareItem,
+} from '@/api/fms/catalog';
 import { isFmsEndpointMissing } from '@/api/fms/errors';
 import { normalizeFmsPlatform } from '@/api/fms/normalization';
 import { useUpgradeFirmware, useGetAvailableFirmware } from '@/api/devices';
@@ -23,7 +27,6 @@ import { ToggleSwitch } from '@/pages/Configuration/components/ConfigurationSect
 import { formatFirmwarePlatform } from '@/pages/Firmware/firmwareFormat';
 import { formatBytes } from '@/utils/format';
 import type { UnifiedFleetDevice } from '@/types/device';
-import { getRevision } from '../../DeviceFleetTable/deviceTableHelpers';
 
 export interface DeviceFirmwareUpgradeModalProps {
   isOpen: boolean;
@@ -63,13 +66,8 @@ export const DeviceFirmwareUpgradeModal: React.FC<DeviceFirmwareUpgradeModalProp
   const legacyFirmware = getFmsCapabilities().flavor === 'owfms';
   const runningRevision = device.firmware?.trim();
 
-  const isRunningRevision = (revision?: string) => {
-    const target = revision?.trim();
-    if (!runningRevision || !target) return false;
-    if (target === runningRevision) return true;
-    return legacyFirmware &&
-      (target === getRevision(runningRevision).trim() || getRevision(target).trim() === runningRevision);
-  };
+  const isRunningRevision = (revision?: string) =>
+    isMatchingFirmwareRevision(revision, runningRevision, legacyFirmware);
 
   // Retrieve available firmwares from FMS for authoritative SKU
   const {
