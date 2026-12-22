@@ -29,8 +29,10 @@ export interface User {
   location: string;
   notes?: Note[];
   owner?: string;
+  createdBy?: string;
   securityPolicy?: string;
   validated?: boolean;
+  waitingForEmailCheck?: boolean;
   validationDate?: number;
   validationEmail?: string;
   userTypeProprietaryInfo?: {

@@ -38,7 +38,10 @@ export interface User {
 export interface LoginCredentials {
   userId: string; // OpenWiFi takes userId (usually the email or username)
   password: string;
+  newPassword?: string;
 }
+
+export type LoginRequirement = 'password-change' | 'email-verification';
 
 export interface LoginApiResponse {
   access_token?: string;

@@ -21,7 +21,6 @@ import {
   useGetUserAvatar,
   useCreateUser,
   useUpdateUser,
-  useSuspendUser,
   useApiRequirements,
   testPasswordPattern,
   getPasswordRequirementsDescription,
@@ -32,6 +31,7 @@ import { toaster } from '@/components/ui/toaster';
 import { useAuthStore } from '@/stores/authStore';
 import { UserScopedAccessTab } from './UserScopedAccessTab';
 import { PoliciesTab } from './PoliciesTab';
+import { UserActionsMenu } from './UserActionsMenu';
 import { useUsersUiStore } from '@/stores/usersUiStore';
 import type { User, UpdateUserPayload } from '@/types/user';
 
@@ -142,7 +142,6 @@ export const UsersPage: React.FC = () => {
   const { data: users = [], isLoading, isFetching, isError, error, refetch } = useGetUsers();
   const createUserMutation = useCreateUser();
   const updateUserMutation = useUpdateUser();
-  const suspendUserMutation = useSuspendUser();
 
   // TC-USR-012/013: Inspect error status to distinguish 403 Access Restricted from other errors
   const isAccessDenied = useMemo(() => {
@@ -218,6 +217,14 @@ export const UsersPage: React.FC = () => {
     if (!selectedUserId) return null;
     return manageableUsers.find((u) => u.id === selectedUserId) || null;
   }, [manageableUsers, selectedUserId]);
+
+  const canManageSelectedUser = selectedUser && currentUser?.id && selectedUser.id !== currentUser.id && (
+    isCurrentUserRoot || (
+      currentUser.userRole === 'admin' &&
+      selectedUser.userRole !== 'root' &&
+      selectedUser.createdBy === currentUser.id
+    )
+  );
 
   // Filtered Users List
   const filteredUsers = useMemo(() => {
@@ -1012,19 +1019,7 @@ export const UsersPage: React.FC = () => {
                     </Box>
                   </HStack>
                 </Box>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() =>
-                    suspendUserMutation.mutate({
-                      id: selectedUser.id,
-                      suspended: !selectedUser.suspended,
-                    })
-                  }
-                  color={selectedUser.suspended ? themeColors.status.active.text : themeColors.status.error.text}
-                >
-                  {selectedUser.suspended ? 'Activate' : 'Suspend'}
-                </Button>
+                {canManageSelectedUser && <UserActionsMenu key={selectedUser.id} user={selectedUser} />}
               </Flex>
 
               {/* Subtabs: Profile & Scoped Access */}

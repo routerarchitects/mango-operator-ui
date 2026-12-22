@@ -134,10 +134,32 @@ export const useSuspendUser = () => {
       const { data } = await axiosSec.put(`user/${id}`, { suspended });
       return data;
     },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['users'] });
-      queryClient.invalidateQueries({ queryKey: ['users', variables.id] });
-      queryClient.invalidateQueries({ queryKey: ['policyOverview'] });
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['users'] }),
+      queryClient.invalidateQueries({ queryKey: ['policyOverview'] }),
+    ]),
+  });
+};
+
+const userSecurityActionParams = {
+  'verify-email': 'email_verification',
+  'reset-mfa': 'resetMFA',
+  'reset-password': 'forgotPassword',
+} as const;
+
+export type UserSecurityAction = keyof typeof userSecurityActionParams;
+
+export const useUserSecurityAction = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: UserSecurityAction }) => {
+      await axiosSec.put(`user/${id}`, {}, { params: { [userSecurityActionParams[action]]: true } });
+    },
+    onSuccess: (_, { action }) => {
+      if (action !== 'reset-password') {
+        return queryClient.invalidateQueries({ queryKey: ['users'] });
+      }
     },
   });
 };
@@ -461,6 +483,8 @@ export interface ApiRequirements {
   accessPolicyLink: string;
   isLoaded: boolean;
   isLoading: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 }
 
 export const DEFAULT_PASSWORD_PATTERN =
@@ -479,7 +503,7 @@ export const useGetRequirements = () => {
 };
 
 export const useApiRequirements = (): ApiRequirements => {
-  const { data: requirements, isLoading, isSuccess } = useGetRequirements();
+  const { data: requirements, isLoading, isFetching, isSuccess, refetch } = useGetRequirements();
 
   return useMemo(() => {
     const secBase = getSecBaseUrl().split('/api/v1')[0];
@@ -505,8 +529,10 @@ export const useApiRequirements = (): ApiRequirements => {
       accessPolicyLink: resolveLink(true, requirements?.accessPolicy),
       isLoaded: isSuccess && requirements !== undefined,
       isLoading,
+      isFetching,
+      refetch,
     };
-  }, [requirements, isLoading, isSuccess]);
+  }, [requirements, isLoading, isFetching, isSuccess, refetch]);
 };
 
 export const testPasswordPattern = (password: string, pattern?: string | null): boolean => {
