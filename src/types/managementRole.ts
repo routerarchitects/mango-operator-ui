@@ -12,6 +12,7 @@ export interface VenueInfo {
   id: string;
   name: string;
   entity: string;
+  parent?: string;
   description?: string;
 }
 

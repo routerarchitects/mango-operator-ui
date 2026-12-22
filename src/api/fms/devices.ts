@@ -2,7 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { axiosFms, axiosMdu } from '../client';
 import { normalizeSerial } from '../serial';
 import { getFmsCapabilities } from './capabilities';
-import { hasFmsResponseStatus, isFmsBootstrapPendingError, isFmsEndpointMissing } from './errors';
+import {
+  getDeviceReportRetryDelay, getFmsErrorCode, hasFmsResponseStatus, isDeviceReportBootstrapPending,
+  isFmsBootstrapPendingError, isFmsEndpointMissing,
+} from './errors';
 import { normalizeFmsPlatform, normalizeOffsetPage } from './normalization';
 import type {
   DeviceReportSummary, FirmwareAgeStatus, FleetRevisionPage, FmsDeviceListPage,
@@ -98,8 +101,11 @@ export const getDeviceRevisionHistory = async (
 };
 
 type ReportCountPayload = FmsReportCount[] | { tagList?: FmsReportCount[] };
-type DeviceReportPayload = Pick<DeviceReportSummary, 'snapshot' | 'numberOfDevices'> &
-  Partial<Record<Exclude<keyof DeviceReportSummary, 'snapshot' | 'numberOfDevices'>, ReportCountPayload>>;
+type DeviceReportTotals = Pick<DeviceReportSummary,
+  'snapshot' | 'numberOfDevices' | 'numberOfRegisteredDevices' | 'numberOfUnregisteredDevices' |
+  'numberOfRegisteredDevicesNeverConnected'>;
+type DeviceReportPayload = DeviceReportTotals &
+  Partial<Record<Exclude<keyof DeviceReportSummary, keyof DeviceReportTotals>, ReportCountPayload>>;
 
 const reportCounts = (counts?: ReportCountPayload): FmsReportCount[] =>
   Array.isArray(counts) ? counts : counts?.tagList ?? [];
@@ -117,6 +123,13 @@ export const getDeviceReport = async (signal?: AbortSignal): Promise<DeviceRepor
     unknownFirmwares: reportCounts(data.unknownFirmwares),
     usingLatest: reportCounts(data.usingLatest),
     totalSecondsOld: reportCounts(data.totalSecondsOld),
+    ...(data.numberOfRegisteredDevices != null && { numberOfRegisteredDevices: data.numberOfRegisteredDevices }),
+    ...(data.numberOfUnregisteredDevices != null && { numberOfUnregisteredDevices: data.numberOfUnregisteredDevices }),
+    ...(data.numberOfRegisteredDevicesNeverConnected != null && {
+      numberOfRegisteredDevicesNeverConnected: data.numberOfRegisteredDevicesNeverConnected,
+    }),
+    ...(data.venues && { venues: reportCounts(data.venues) }),
+    ...(data.platforms && { platforms: reportCounts(data.platforms) }),
   };
 };
 
@@ -272,13 +285,24 @@ export const useFmsInventoryDevices = (filters: FmsInventoryFilters = {}, enable
     ...bootstrapQueryOptions,
   });
 
-const retryLegacyFmsEndpoint = (failureCount: number, error: unknown) =>
-  !hasFmsResponseStatus(error, 404) && failureCount < 2;
-
-export const useDeviceReport = (enabled = true) =>
-  useQuery({
+export const useDeviceReport = (enabled = true) => {
+  const capabilities = getFmsCapabilities();
+  const usesInventoryBootstrap = capabilities.flavor === 'mango-fms';
+  return useQuery({
     queryKey: ['fms', 'device-report'],
     queryFn: ({ signal }) => getDeviceReport(signal),
-    enabled: enabled && getFmsCapabilities().supportsDeviceReport && !isFmsEndpointMissing(),
-    retry: retryLegacyFmsEndpoint,
+    enabled: enabled && capabilities.supportsDeviceReport && !isFmsEndpointMissing(),
+    refetchInterval: ({ state }) => usesInventoryBootstrap && isDeviceReportBootstrapPending(state.error) ? 5_000 : false,
+    retry: (failureCount, error) => {
+      if (hasFmsResponseStatus(error, 404)) return false;
+      if (usesInventoryBootstrap) {
+        if (isDeviceReportBootstrapPending(error) || getFmsErrorCode(error) === 'INVENTORY_UNAVAILABLE') return false;
+        if (hasFmsResponseStatus(error, 429)) return failureCount < 1;
+      }
+      return failureCount < 2;
+    },
+    retryDelay: (attempt, error) => usesInventoryBootstrap && hasFmsResponseStatus(error, 429)
+      ? getDeviceReportRetryDelay(error)
+      : Math.min(1_000 * 2 ** attempt, 30_000),
   });
+};

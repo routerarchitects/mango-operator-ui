@@ -22,9 +22,55 @@ interface FirmwareListPayload extends Partial<FmsOffsetPage> {
   firmwares?: FirmwarePayload[];
 }
 
+export interface ParsedLegacyRevision {
+  prefix?: string;
+  suffix: string;
+}
+
+/**
+ * Splits a legacy OWFMS revision string (`<build-prefix> / <TIP-revision>`)
+ * around a single slash, trimming whitespace on both sides.
+ */
+export const parseLegacyRevision = (revision: string): ParsedLegacyRevision => {
+  const trimmed = revision.trim();
+  const tokens = trimmed.split('/');
+  if (tokens.length === 2) {
+    const prefix = tokens[0].trim();
+    const suffix = tokens[1].trim();
+    if (prefix && suffix) return { prefix, suffix };
+  }
+  return { suffix: trimmed };
+};
+
 export const isLegacyReleaseCandidate = (revision: string): boolean => {
-  const tokens = revision.split('/');
-  return tokens.length === 2 && tokens[1].trim().startsWith('TIP-v');
+  const { prefix, suffix } = parseLegacyRevision(revision);
+  return Boolean(prefix) && suffix.startsWith('TIP-v');
+};
+
+/**
+ * Compares a catalog revision against a device's running firmware.
+ * Mango FMS requires exact trimmed equality; legacy OWFMS also matches
+ * whitespace-normalized `prefix/suffix` equivalents and short `suffix`
+ * strings without collapsing two distinct full builds.
+ */
+export const isMatchingFirmwareRevision = (
+  candidateRevision?: string,
+  runningRevision?: string,
+  legacy = false,
+): boolean => {
+  const candidate = candidateRevision?.trim();
+  const running = runningRevision?.trim();
+  if (!candidate || !running) return false;
+  if (candidate === running) return true;
+  if (!legacy) return false;
+
+  const parsedCandidate = parseLegacyRevision(candidate);
+  const parsedRunning = parseLegacyRevision(running);
+  if (parsedCandidate.prefix && parsedRunning.prefix) {
+    return parsedCandidate.prefix === parsedRunning.prefix &&
+      parsedCandidate.suffix === parsedRunning.suffix;
+  }
+  return parsedCandidate.suffix === parsedRunning.suffix;
 };
 
 const normalizeFirmware = (
@@ -373,11 +419,14 @@ export const useDeleteFirmware = () => {
 export interface FmsFirmwareItem {
   id?: string;
   deviceType?: string;
+  platform?: string;
+  deviceClass?: string;
   revision?: string;
   uri?: string;
   imageDate?: number | string;
   size?: number;
   digest?: string;
+  isRC?: boolean;
 }
 
 export interface FmsFirmwaresResponse {
@@ -415,6 +464,7 @@ export const useGetAvailableFirmware = (deviceType?: string) => {
     queryKey: [...AVAILABLE_FIRMWARE_KEY, clean],
     queryFn: ({ signal }) => getAvailableFirmwares(clean, signal),
     enabled: Boolean(clean),
+    staleTime: 0,
   });
 };
 

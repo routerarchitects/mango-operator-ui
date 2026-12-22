@@ -168,9 +168,7 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
                 <Table.Cell>
                   <Box
                     as="span"
-                    display="inline-flex"
-                    alignItems="center"
-                    gap="6px"
+                    display="inline-block"
                     bg="#fef3c7"
                     border="1px solid #fde68a"
                     color="#92400e"
@@ -184,12 +182,7 @@ export const CatalogTab = ({ capabilities }: { capabilities: FmsCapabilities }) 
                     lineHeight="1.2"
                     title={item.revision}
                   >
-                    <Box as="span" fontSize="10px" fontWeight="700" color="#b45309" flexShrink={0}>
-                      &lt;&gt;
-                    </Box>
-                    <Box as="span" whiteSpace="nowrap">
-                      {item.revision}
-                    </Box>
+                    {item.revision}
                   </Box>
                 </Table.Cell>
                 <Table.Cell
