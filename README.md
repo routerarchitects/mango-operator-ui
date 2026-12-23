@@ -97,3 +97,7 @@ Environment variables are resolved at runtime first via `window._env_` (generate
 1. Set `VITE_FMS_FLAVOR=mango-fms` (or `owfms`) in your container environment (or `.env` for local `npm run dev` / `npm run build`).
 2. Optionally set `VITE_UCENTRALFMS_URL` if you want to bypass OWSEC `/api/v1/systemEndpoints` discovery.
 3. Restart/recreate the container (so `/env-config.js` is regenerated) and reload the browser.
+
+### Profile Picture Upload Limit
+
+Set `VITE_OWSEC_AVATAR_MAXSIZE` in the UI container environment to match OWSEC's `openwifi.avatar.maxsize` when it differs from the default. Use a positive whole number in bytes. The UI reads the runtime value first, then the Vite build-time value, and defaults to 2,000,000 bytes. The file must be smaller than the configured limit.

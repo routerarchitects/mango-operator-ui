@@ -12,6 +12,7 @@ import {
   Spinner,
   Image,
 } from '@chakra-ui/react';
+import { ResendMfaCode } from './ResendMfaCode';
 import { useAuthStore } from '@/stores/authStore';
 import { themeColors } from '@/theme';
 import logoDark from '@/assets/logo-dark.png';
@@ -200,10 +201,14 @@ export const LoginPage: React.FC = () => {
                   Two-Factor Authentication
                 </Text>
                 <Text fontSize="12px" color={themeColors.text.secondary} mb={3}>
-                  Enter the verification code from your {mfaChallenge.method || 'authenticator'} app:
+                  {mfaChallenge.method === 'sms' ? 'Enter the verification code sent to your phone.'
+                    : mfaChallenge.method === 'email' ? 'Enter the verification code sent to your email.'
+                      : 'Enter the verification code from your authenticator app.'}
                 </Text>
                 <Input
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   required
                   autoFocus
                   value={mfaCode}
@@ -219,6 +224,9 @@ export const LoginPage: React.FC = () => {
                   px={3}
                   py={2}
                 />
+                {(mfaChallenge.method === 'sms' || mfaChallenge.method === 'email') && (
+                  <ResendMfaCode key={mfaChallenge.uuid} uuid={mfaChallenge.uuid} disabled={isLoading} />
+                )}
               </Box>
             )}
 

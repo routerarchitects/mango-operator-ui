@@ -8,6 +8,7 @@ export type UserRole =
 export interface UserNote {
   created: number;
   note: string;
+  createdBy?: string;
 }
 
 export interface UserMfaInfo {
@@ -25,11 +26,11 @@ export interface User {
   notes?: UserNote[];
   suspended: boolean;
   validated?: boolean;
+  waitingForEmailCheck?: boolean;
   lastLogin?: number;
   creationDate?: number;
   modified?: number;
   userTypeProprietaryInfo?: {
-    authenticatorSecret?: string;
     mfa?: UserMfaInfo;
     mobiles?: { number: string }[];
   };

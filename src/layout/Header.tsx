@@ -1,7 +1,9 @@
 import React from 'react';
 import { Box, Button, Flex, HStack, Text } from '@chakra-ui/react';
+import { Link } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
 import { Icon } from '@/components/icons/Icon';
+import { ProfileAvatar } from '@/components/ui/ProfileAvatar';
 import { themeColors } from '@/theme';
 
 interface HeaderProps {
@@ -21,13 +23,6 @@ export const Header: React.FC<HeaderProps> = ({
   primaryAction,
 }) => {
   const { user, logout } = useAuthStore();
-
-  const userInitials = (user?.name || user?.email || 'U')
-    .split(' ')
-    .map((part: string) => part[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
 
   return (
     <Flex as="header" justify="space-between" align="flex-start" mb={4}>
@@ -53,6 +48,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* User Profile Pill */}
         {user && (
           <HStack
+            asChild
             gap={2}
             px={3}
             py="6px"
@@ -60,35 +56,26 @@ export const Header: React.FC<HeaderProps> = ({
             border="1px solid"
             borderColor={themeColors.panel.border}
             borderRadius="20px"
+            _hover={{ bg: themeColors.canvas.bg }}
           >
-            <Flex
-              w="24px"
-              h="24px"
-              borderRadius="50%"
-              bg={themeColors.avatar.blue}
-              color="#ffffff"
-              align="center"
-              justify="center"
-              fontSize="10px"
-              fontWeight="700"
-            >
-              {userInitials}
-            </Flex>
-            <Text fontSize="12px" fontWeight="600" color={themeColors.text.primary}>
-              {user.name || user.email}
-            </Text>
-            <Box
-              fontSize="10px"
-              fontWeight="600"
-              bg={themeColors.brand.primaryLight}
-              color={themeColors.brand.primary}
-              px={2}
-              py="1px"
-              borderRadius="10px"
-              textTransform="capitalize"
-            >
-              {user.userRole}
-            </Box>
+            <Link to="/profile" aria-label="My profile">
+              <ProfileAvatar user={user} />
+              <Text fontSize="12px" fontWeight="600" color={themeColors.text.primary}>
+                {user.name || user.email}
+              </Text>
+              <Box
+                fontSize="10px"
+                fontWeight="600"
+                bg={themeColors.brand.primaryLight}
+                color={themeColors.brand.primary}
+                px={2}
+                py="1px"
+                borderRadius="10px"
+                textTransform="capitalize"
+              >
+                {user.userRole}
+              </Box>
+            </Link>
           </HStack>
         )}
 

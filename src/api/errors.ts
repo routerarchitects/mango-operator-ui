@@ -69,7 +69,11 @@ export const getApiErrorMessage = (
     if (typeof data === 'string' && data.trim()) {
       rawMessage = data;
     } else if (data && typeof data === 'object') {
-      const details = data.ErrorDetails || data.errorDetails || data.Details;
+      const rawDetails = data.ErrorDetails || data.errorDetails || data.Details;
+      // Some OWSEC errors put only the request method in ErrorDetails.
+      const details = rawDetails && !/^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/i.test(rawDetails.trim())
+        ? rawDetails
+        : undefined;
       const desc = data.ErrorDescription || data.ErrorText || data.error || data.Error || data.message;
 
       // Prefer details if it has real content not containing generic downstream wrappers

@@ -9,6 +9,7 @@ import { DevicesPage } from '@/pages/Devices/DevicesPage';
 import { FirmwarePage } from '@/pages/Firmware/FirmwarePage';
 import { ConfigurationPage } from '@/pages/Configuration/ConfigurationPage';
 import { UsersPage } from '@/pages/Users/UsersPage';
+import { ProfilePage } from '@/pages/Profile/ProfilePage';
 
 export const AppRoutes: React.FC = () => {
   return (
@@ -27,6 +28,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="/firmware" element={<FirmwarePage />} />
           <Route path="/configurations" element={<ConfigurationPage />} />
           <Route path="/users" element={<UsersPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
         </Route>
       </Route>
 
