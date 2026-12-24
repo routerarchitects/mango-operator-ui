@@ -10,6 +10,8 @@ import { DeviceActivityTab } from './tabs/ActivityTab';
 import { DeviceFirmwareTab } from './tabs/FirmwareTab';
 import { useDevicesUiStore } from '@/stores/devicesUiStore';
 import { useDeviceOverview, useDeviceEventsStream } from '@/api/devices';
+import { scopeAccessFailure } from '@/api/errors';
+import { ResourceErrorState } from '@/components/ui/ResourceErrorState';
 import type { DeviceWorkspaceTab, UnifiedFleetDevice } from '@/types/device';
 
 export interface DeviceWorkspaceProps {
@@ -21,7 +23,6 @@ export const DeviceWorkspace: React.FC<DeviceWorkspaceProps> = ({ serialNumber }
   const { workspaceTab, setWorkspaceTab, clearSelectedDevice } = useDevicesUiStore();
 
   const activeSerials = React.useMemo(() => (serialNumber ? [serialNumber] : []), [serialNumber]);
-  useDeviceEventsStream(activeSerials);
 
   const handleTabChange = (newTab: DeviceWorkspaceTab) => {
     setWorkspaceTab(newTab);
@@ -47,6 +48,7 @@ export const DeviceWorkspace: React.FC<DeviceWorkspaceProps> = ({ serialNumber }
   };
 
   const { data: device, isLoading, error, refetch, isFetching } = useDeviceOverview(serialNumber);
+  useDeviceEventsStream(device && !error ? activeSerials : []);
 
   const tabs: Array<{ id: DeviceWorkspaceTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
@@ -54,6 +56,10 @@ export const DeviceWorkspace: React.FC<DeviceWorkspaceProps> = ({ serialNumber }
     { id: 'activity', label: 'Activity' },
     { id: 'firmware', label: 'Firmware' },
   ];
+
+  if (scopeAccessFailure(error)) {
+    return <ResourceErrorState error={error} onReturn={handleBackToFleet} returnLabel="Back to Device Fleet" />;
+  }
 
   if (isLoading && !device) {
     return (

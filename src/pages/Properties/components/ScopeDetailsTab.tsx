@@ -26,9 +26,10 @@ export const ScopeDetailsTab: React.FC<{
   const { data, isLoading, isError, refetch } = useScopeDetails(type, id);
   const contactIds = data?.contacts || [];
   const locationIds = type === 'property' ? (data?.locations || []) : (data?.location ? [data.location] : []);
-  const { data: contacts = [], isError: contactsError } = useScopeContacts(contactIds);
-  const { data: locations = [], isError: locationsError } = useScopeLocations(locationIds);
-  const { data: availableVenueLocations = [] } = useAvailableVenueLocations(type === 'venue' ? id : undefined);
+  const { data: contacts = [], isError: contactsError, refetch: retryContacts } = useScopeContacts(contactIds);
+  const { data: locations = [], isError: locationsError, refetch: retryLocations } = useScopeLocations(locationIds);
+  const { data: availableVenueLocations = [], isError: venueLocationsError, refetch: retryVenueLocations } =
+    useAvailableVenueLocations(type === 'venue' ? id : undefined);
   const update = useUpdateScope();
   const remove = useDeleteScope();
   const [editing, setEditing] = useState(false);
@@ -149,7 +150,17 @@ export const ScopeDetailsTab: React.FC<{
           <Box p={4}>
             <SimpleGrid columns={{ base: 1, md: 3 }} gap={4} alignItems="start">
               <Box><Text fontSize="11px" fontWeight="600" mb={1}>Name <Text as="span" color="#e11d48">*</Text></Text><Input value={editing ? name : data.name} onChange={(e) => setName(e.target.value)} disabled={!editing} h="38px" borderRadius="11px" /></Box>
-              <Box><Text fontSize="11px" fontWeight="600" mb={1}>Location</Text><Flex align="center" gap={2}><chakra.select value={editing ? (draftLocation ?? data.location ?? '') : (data.location ?? '')} onChange={(e) => changeVenueLocation(e.target.value)} disabled={!editing || update.isPending} h="38px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="11px" fontSize="12px"><option value="">None</option><option value="__new__">New Location</option>{venueLocationOptions.length > 0 && <option disabled>──────────</option>}{venueLocationOptions.map((location) => <option key={location.uuid} value={location.uuid}>{location.name}</option>)}</chakra.select><Box color="#3b82f6"><Icon name="globe" size={21} /></Box></Flex></Box>
+              <Box>
+                <Text fontSize="11px" fontWeight="600" mb={1}>Location</Text><Flex align="center" gap={2}><chakra.select value={editing ? (draftLocation ?? data.location ?? '') : (data.location ?? '')} onChange={(e) => changeVenueLocation(e.target.value)} disabled={!editing || update.isPending} h="38px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="11px" fontSize="12px"><option value="">None</option><option value="__new__">New Location</option>{venueLocationOptions.length > 0 && <option disabled>──────────</option>}{venueLocationOptions.map((location) => <option key={location.uuid} value={location.uuid}>{location.name}</option>)}</chakra.select><Box color="#3b82f6"><Icon name="globe" size={21} /></Box></Flex>
+                {locationsError && <Flex mt={2} gap={2} align="center" wrap="wrap">
+                  <Text fontSize="12px" color={themeColors.text.muted}>Assigned location unavailable.</Text>
+                  <Button type="button" size="xs" variant="outline" onClick={() => void retryLocations()}>Retry assigned location</Button>
+                </Flex>}
+                {venueLocationsError && <Flex mt={2} gap={2} align="center" wrap="wrap">
+                  <Text fontSize="12px" color={themeColors.text.muted}>Location options unavailable.</Text>
+                  <Button type="button" size="xs" variant="outline" onClick={() => void retryVenueLocations()}>Retry location options</Button>
+                </Flex>}
+              </Box>
               <Box><Text fontSize="11px" fontWeight="600" mb={1}>Modified</Text><Text h="38px" display="flex" alignItems="center" fontSize="12px">{formatTimestamp(data.modified)}</Text></Box>
             </SimpleGrid>
             <Box mt={3}><Text fontSize="11px" fontWeight="600" mb={1}>Description</Text><Textarea value={editing ? description : data.description || ''} onChange={(e) => setDescription(e.target.value)} disabled={!editing} rows={3} borderRadius="11px" /></Box>
@@ -190,10 +201,12 @@ export const ScopeDetailsTab: React.FC<{
           <Flex justify="space-between" align="center" mb={3}><Text fontSize="14px" fontWeight="700">Contacts</Text><Button size="xs" bg={themeColors.brand.primary} color="#fff" disabled={!effectiveOwnerPropertyId} title={!effectiveOwnerPropertyId ? 'The owning Property is not available in the authorized Venue response.' : undefined} onClick={() => { setContactEditor(null); setContactEditorOpen(true); }}><Icon name="plus" size={13} /> Add Contact</Button></Flex>
           {contacts.length ? contacts.map((contact) => <Flex key={contact.id} py={2} borderBottom="1px solid" borderColor={themeColors.panel.divider} justify="space-between" gap={2}><Box><Text fontSize="12px" fontWeight="700">{contact.name || [contact.firstname, contact.lastname].filter(Boolean).join(' ') || 'Unnamed Contact'}</Text><Text fontSize="11px" color={themeColors.text.secondary}>{contact.primaryEmail || 'No email'}{contact.type ? ` · ${contact.type}` : ''}</Text><Text fontSize="10px" color={themeColors.text.muted}>{[...(contact.phones || []), ...(contact.mobiles || [])].join(', ')}</Text></Box><Button size="xs" variant="outline" aria-label={`Edit ${contact.name || 'Contact'}`} onClick={() => { setContactEditor(contact); setContactEditorOpen(true); }}><Icon name="edit" size={13} /></Button></Flex>) : <Text fontSize="12px" color={themeColors.text.muted}>{contactsError ? 'Contact details unavailable.' : 'No Contacts associated.'}</Text>}
           <Text fontSize="10px" color={themeColors.text.muted} mt={3}>No Contact is labeled Primary because OWPROV has no authoritative primary designation.</Text>
+          {contactsError && <Button type="button" mt={2} size="xs" variant="outline" onClick={() => void retryContacts()}>Retry contacts</Button>}
         </Box>
         {type === 'property' && <Box border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px" bg="#fff" p={5}>
           <Flex justify="space-between" align="center" mb={3}><Text fontSize="14px" fontWeight="700">{type === 'property' ? 'Locations' : 'Location'}</Text>{(type === 'property' || locations.length === 0) && <Button size="xs" bg={themeColors.brand.primary} color="#fff" disabled={!effectiveOwnerPropertyId} title={!effectiveOwnerPropertyId ? 'The owning Property is not available in the authorized Venue response.' : undefined} onClick={() => { setLocationEditor(null); setLocationEditorOpen(true); }}><Icon name="plus" size={13} /> Add Location</Button>}</Flex>
           {locations.length ? locations.map((location) => <Flex key={location.id} py={2} borderBottom="1px solid" borderColor={themeColors.panel.divider} justify="space-between" gap={2}><Box><Text fontSize="12px" fontWeight="700">{location.name || location.buildingName || 'Unnamed Location'}</Text><Text fontSize="11px" color={themeColors.text.secondary}>{[...(location.addressLines || []), location.city, location.state, location.postal, location.country].filter(Boolean).join(', ') || 'No address'}</Text>{location.timezone && <Text fontSize="10px" color={themeColors.text.muted}>{location.timezone}</Text>}</Box><Button size="xs" variant="outline" aria-label={`Edit ${location.name || 'Location'}`} onClick={() => { setLocationEditor(location); setLocationEditorOpen(true); }}><Icon name="edit" size={13} /></Button></Flex>) : <Text fontSize="12px" color={themeColors.text.muted}>{locationsError ? 'Location details unavailable.' : 'No Locations associated.'}</Text>}
+          {locationsError && <Button type="button" mt={2} size="xs" variant="outline" onClick={() => void retryLocations()}>Retry locations</Button>}
         </Box>}
         <Box border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px" bg="#fff" p={5}>
           <Text fontSize="14px" fontWeight="700" mb={3}>Notes</Text>

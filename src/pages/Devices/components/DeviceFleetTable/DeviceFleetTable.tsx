@@ -15,6 +15,7 @@ import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { formatBytes } from '@/utils/format';
 import { useDevicesUiStore } from '@/stores/devicesUiStore';
+import { useAuthStore } from '@/stores/authStore';
 import {
   usePaginatedFleetDevices,
   useDeviceEventsStream,
@@ -25,12 +26,13 @@ import {
   useBlinkDeviceLeds,
   useLaunchRttySession,
 } from '@/api/devices';
-import { getApiErrorMessage } from '@/api/errors';
+import { getApiErrorMessage, isAuthorizationError } from '@/api/errors';
 import { normalizeFmsSerial, useFleetFirmwareAge } from '@/api/fms/devices';
 import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { toaster } from '@/components/ui/toaster';
 import { DevicePaginationControls } from './DevicePaginationControls';
+import { CreateDeviceDialog } from './CreateDeviceDialog';
 import { DeviceRowActions, type FleetDeviceMenuAction } from './DeviceRowActions';
 import { DeviceConnectionBadge } from './DeviceConnectionBadge';
 import { FirmwareAgeBadge } from '../common/FirmwareAgeBadge';
@@ -74,6 +76,9 @@ export const DeviceFleetTable: React.FC = () => {
   const [deleteTargetSerial, setDeleteTargetSerial] = useState<string | null>(null);
   const [menuAction, setMenuAction] = useState<FleetDeviceMenuAction | null>(null);
   const [menuActionDevice, setMenuActionDevice] = useState<UnifiedFleetDevice | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const role = useAuthStore((state) => state.user?.userRole?.toLowerCase());
+  const canCreate = role === 'root' || role === 'admin';
 
   const handleSelectDevice = (serial: string, tab: DeviceWorkspaceTab = 'overview') => {
     selectDevice(serial, tab);
@@ -109,15 +114,16 @@ export const DeviceFleetTable: React.FC = () => {
   const blinkMutation = useBlinkDeviceLeds();
   const rttyMutation = useLaunchRttySession();
 
-  const devices = paginatedData?.devices ?? [];
+  const authorizedPage = isAuthorizationError(error) ? undefined : paginatedData;
+  const devices = authorizedPage?.devices ?? [];
 
   const currentSerials = useMemo(() => {
     return devices.map((d) => d.serialNumber);
   }, [devices]);
 
   useDeviceEventsStream(currentSerials);
-  const totalCount = paginatedData?.totalCount ?? 0;
-  const totalPages = paginatedData?.totalPages ?? 1;
+  const totalCount = authorizedPage?.totalCount ?? 0;
+  const totalPages = authorizedPage?.totalPages ?? 1;
 
   // Filter devices on the current page by search term and status
   const filteredDevices = useMemo(() => {
@@ -471,6 +477,13 @@ export const DeviceFleetTable: React.FC = () => {
             <Icon name="upload" size={15} />
           </IconButton>
 
+          {canCreate && (
+            <IconButton aria-label="Create Device" title="Create Device" size="sm"
+              bg={themeColors.brand.primary} color="white" _hover={{ bg: themeColors.brand.primaryHover }}
+              onClick={() => setShowCreate(true)}>
+              <Icon name="plus" size={16} />
+            </IconButton>
+          )}
           {/* Refresh Fleet Button */}
           <IconButton
             aria-label="Refresh devices"
@@ -883,7 +896,7 @@ export const DeviceFleetTable: React.FC = () => {
         )}
 
         {/* Modular Pagination Controls */}
-        <DevicePaginationControls
+        {authorizedPage && <DevicePaginationControls
           pageIndex={pageIndex}
           pageSize={pageSize}
           totalCount={totalCount}
@@ -891,8 +904,10 @@ export const DeviceFleetTable: React.FC = () => {
           onPageChange={(newIdx) => setPageIndex(newIdx)}
           onPageSizeChange={(newSize) => setPageSize(newSize)}
           isDisabled={isLoading || isFetching || isError}
-        />
+        />}
       </Box>
+
+      {showCreate && canCreate && <CreateDeviceDialog isRoot={role === 'root'} onClose={() => setShowCreate(false)} />}
 
       {/* Delete Confirmation Dialog */}
       {deleteTargetSerial && (

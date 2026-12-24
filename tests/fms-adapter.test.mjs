@@ -370,6 +370,40 @@ test('inventory hook exposes bootstrap pending and recovers without changing fil
   }
 });
 
+test('firmware age skips retries on authorization failures and keeps bootstrap recovery', async () => {
+  let status = 403;
+  let requests = 0;
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retryDelay: 0 } } });
+  const load = loadFms('mango-fms', ({ url }) => {
+    assert.equal(url, 'firmwareAge');
+    requests++;
+    return { status, data: status === 200 ? { ages: [] } : undefined };
+  }, { useQuery: (options) => new QueryObserver(client, options) });
+
+  try {
+    const observer = load('fms/devices').useFleetFirmwareAge(['aabbccddeeff']);
+    const query = observer.getCurrentQuery();
+    const result = await observer.refetch();
+    assert.equal(result.error?.response?.status, 403);
+    assert.equal(requests, 1);
+    assert.equal(observer.options.refetchInterval(query), false);
+    const unauthorized = new AxiosError('Unauthorized', undefined, undefined, undefined, { status: 401 });
+    assert.equal(observer.options.retry(0, unauthorized), false);
+
+    status = 503;
+    const pending = await observer.refetch();
+    assert.equal(pending.error?.response?.status, 503);
+    assert.equal(requests, 2);
+    assert.equal(observer.options.refetchInterval(query), 5_000);
+
+    status = 200;
+    assert.equal((await observer.refetch()).isSuccess, true);
+    assert.equal(observer.options.refetchInterval(query), false);
+  } finally {
+    client.clear();
+  }
+});
+
 test('successful metadata mutation invalidates the catalog page and detail observed by hooks', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },

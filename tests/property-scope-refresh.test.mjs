@@ -65,7 +65,7 @@ test('manual Device refresh actions reconcile rows and independent scope counter
   );
   assert.ok(
     propertiesApi.includes('options: { enabled?: boolean; refetchInterval?: number | false } = {}') &&
-      propertiesApi.includes('enabled: Boolean(type && id) && options.enabled !== false') &&
+      propertiesApi.includes('enabled: (query) => Boolean(type && id) && options.enabled !== false && !isAuthorizationError(query.state.error)') &&
       propertiesApi.includes('refetchInterval: options.refetchInterval ?? false'),
     'scoped Device consumers must be able to opt into bounded polling without restoring global duplicate polling'
   );

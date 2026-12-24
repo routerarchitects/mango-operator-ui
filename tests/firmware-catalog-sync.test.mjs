@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import { AxiosError } from 'axios';
 import { QueryClient, QueryObserver, environmentManager } from '@tanstack/query-core';
 import { createApiLoader } from './load-api-module.mjs';
 
@@ -120,7 +121,7 @@ test('catalog query fetches unified FMS deviceSet=true with additive missingDevi
   try {
     assert.equal(options.staleTime, mod.FIRMWARE_CATALOG_STALE_TIME_MS);
     assert.equal(options.refetchInterval, mod.FIRMWARE_CATALOG_STALE_TIME_MS);
-    assert.equal(options.enabled, true);
+    assert.equal(options.enabled(observer.getCurrentQuery()), true);
 
     await observer.refetch();
     assert.deepEqual(calls, ['firmwares?deviceSet=true']);
@@ -654,6 +655,58 @@ test('a continuously observed catalog polls the unified endpoint atomically', as
     assert.equal(refreshed.isFetching, false);
     assert.deepEqual(refreshed.mergedCatalog.deviceTypes, ['moving_ap']);
     assert.deepEqual([...refreshed.mergedCatalog.missingDeviceTypes], ['moving_ap']);
+  } finally {
+    unsubscribe();
+    client.clear();
+    environmentManager.setIsServer(() => typeof window === 'undefined');
+  }
+});
+
+test('the hardware catalog pauses polling after denial and resumes after a manual retry', async (t) => {
+  const pollingTimers = new Map();
+  const setInterval = globalThis.setInterval;
+  const clearInterval = globalThis.clearInterval;
+  let nextTimer = -1;
+  t.mock.method(globalThis, 'setInterval', (callback, interval, ...args) => {
+    if (interval !== 30_000) return setInterval(callback, interval, ...args);
+    const timer = nextTimer--;
+    pollingTimers.set(timer, callback);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearInterval', (timer) => {
+    if (!pollingTimers.delete(timer)) clearInterval(timer);
+  });
+  environmentManager.setIsServer(() => false);
+
+  const client = createTestClient();
+  let fetches = 0;
+  let denied = false;
+  const { mod, observer } = observeCatalog({
+    get: async () => {
+      fetches++;
+      if (denied) throw new AxiosError('Access denied', undefined, undefined, undefined, { status: 403 });
+      return { data: makeUnifiedCatalogResponse({ ap: ['allowed_ap'] }) };
+    },
+  }, client);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await mod.useMergedDeviceTypeCatalog().refetch();
+    assert.equal(fetches, 1);
+    assert.equal(pollingTimers.size, 1);
+
+    denied = true;
+    pollingTimers.values().next().value();
+    const failed = await mod.useMergedDeviceTypeCatalog().refetch();
+    assert.equal(failed.isError, true);
+    assert.equal(fetches, 2);
+    assert.equal(mod.useMergedDeviceTypeCatalog().mergedCatalog, undefined);
+    assert.equal(pollingTimers.size, 0);
+
+    denied = false;
+    const recovered = await mod.useMergedDeviceTypeCatalog().refetch();
+    assert.equal(recovered.isSuccess, true);
+    assert.equal(fetches, 3);
+    assert.equal(pollingTimers.size, 1);
   } finally {
     unsubscribe();
     client.clear();

@@ -300,12 +300,9 @@ test('Refresh Scope invalidates the active scope query instead of only the struc
   assert.ok(pageContent.includes("['scope-details', selected.type, selected.id]"));
 });
 
-test('Scoped Device placeholder rows are inert and Device filters follow the URL', () => {
+test('Scoped Device filters follow the URL', () => {
   const devicesContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeDevicesTab.tsx'), 'utf-8');
 
-  assert.ok(devicesContent.includes('isPlaceholderData'));
-  assert.ok(devicesContent.includes("tabIndex={isPlaceholderData ? -1 : 0}"));
-  assert.ok(devicesContent.includes('disabled={isPlaceholderData || pageIndex === 0}'));
   assert.ok(devicesContent.includes("const availability = searchParams.get('availability') || ''"));
   assert.ok(!devicesContent.includes('setAvailability('));
   assert.ok(!devicesContent.includes('setAttention('));

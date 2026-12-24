@@ -34,7 +34,7 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
     setPageIndex(0);
   }, [availability, attention]);
 
-  const { data, isLoading, isFetching, isPlaceholderData, isError, error: tableError, refetch } = useScopedDevices(type, id, {
+  const { data, isLoading, isFetching, isError, error: tableError, refetch } = useScopedDevices(type, id, {
     pageIndex,
     pageSize,
     search,
@@ -70,19 +70,20 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
   // this query. Keep authoritative inventory reconciliation on an independent
   // timer so sustained visible-Device telemetry cannot postpone it forever.
   useEffect(() => {
+    if (tableAuthorizationError) return;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void refetch({ cancelRefetch: false });
     }, SCOPED_DEVICE_RECONCILIATION_INTERVAL);
     return () => window.clearInterval(timer);
-  }, [refetch]);
+  }, [refetch, tableAuthorizationError]);
 
   useEffect(() => {
-    if (isPlaceholderData || !retainedTableData) return;
-    if (retainedTableData.totalPages > 0 && pageIndex >= retainedTableData.totalPages) {
-      setPageIndex(Math.max(0, retainedTableData.totalPages - 1));
+    const totalPages = retainedTableData?.totalPages;
+    if (totalPages && pageIndex >= totalPages) {
+      setPageIndex(totalPages - 1);
     }
-  }, [retainedTableData?.totalPages, isPlaceholderData, pageIndex]);
+  }, [retainedTableData?.totalPages, pageIndex]);
 
   const currentSerials = React.useMemo(() => (retainedTableData?.devices || []).map((d) => d.serialNumber), [retainedTableData?.devices]);
   useDeviceEventsStream(currentSerials);
@@ -235,17 +236,16 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
                     as="tr"
                     key={device.serialNumber}
                     role="link"
-                    tabIndex={isPlaceholderData ? -1 : 0}
+                    tabIndex={0}
                     aria-label={`Open Device ${device.name || device.serialNumber}`}
-                    aria-disabled={isPlaceholderData || undefined}
                     borderTop="1px solid"
                     borderColor={themeColors.table.rowBorder}
-                    cursor={isPlaceholderData ? 'wait' : 'pointer'}
-                    _hover={isPlaceholderData ? undefined : { bg: themeColors.brand.accentLight }}
+                    cursor="pointer"
+                    _hover={{ bg: themeColors.brand.accentLight }}
                     _focusVisible={{ outline: '2px solid #2563eb', outlineOffset: '-2px' }}
-                    onClick={() => { if (!isPlaceholderData) navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`); }}
+                    onClick={() => navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)}
                     onKeyDown={(event) => {
-                      if (!isPlaceholderData && (event.key === 'Enter' || event.key === ' ')) {
+                      if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
                         navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`);
                       }
@@ -270,7 +270,7 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
               <Button
                 size="xs"
                 variant="outline"
-                disabled={isPlaceholderData || pageIndex === 0}
+                disabled={pageIndex === 0}
                 onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
               >
                 Previous
@@ -279,7 +279,7 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
               <Button
                 size="xs"
                 variant="outline"
-                disabled={isPlaceholderData || pageIndex + 1 >= retainedTableData.totalPages}
+                disabled={pageIndex + 1 >= retainedTableData.totalPages}
                 onClick={() => setPageIndex((p) => p + 1)}
               >
                 Next

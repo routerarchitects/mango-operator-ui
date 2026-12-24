@@ -41,6 +41,19 @@ export const isTransientApiError = (error: unknown): boolean =>
 export const retryScopeRequest = (failureCount: number, error: unknown): boolean =>
   failureCount < 1 && isTransientApiError(error);
 
+/** Keep the service's explanation and details for resource errors. */
+export const getResourceErrorMessage = (error: unknown, fallback: string): string => {
+  if (!isAxiosError(error)) return getApiErrorMessage(error, fallback);
+  const data = error.response?.data;
+  if (typeof data === 'string') return data.trim() || fallback;
+  const messages = [data?.ErrorDescription, data?.message, data?.error, data?.ErrorText,
+    data?.ErrorDetails, data?.errorDetails, data?.Details, data?.details]
+    .filter((message): message is string => typeof message === 'string')
+    .map(stripErrorCodePrefix)
+    .filter((message) => message && !/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/i.test(message));
+  return [...new Set(messages)].join('\n') || getApiErrorMessage(error, fallback);
+};
+
 /**
  * Standardized OpenWiFi & Mango error message extractor.
  * Gracefully parses backend responses from OWGW, OWPROV, and OWSEC.

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { axiosMdu, dashboardRequestConfig } from './client';
+import { axiosMdu } from './client';
 import { retryScopeRequest, scopeAccessFailure } from './errors';
 import { propertyPollingInterval, type DataQuality, type PropertyScopeType } from './properties';
 
@@ -172,7 +172,6 @@ export const useDashboardSummary = (
   queryKey: dashboardSummaryKey(principalKey, filters, revision),
   queryFn: async ({ signal }) => {
     const { data } = await axiosMdu.get<DashboardSummaryResponse>('dashboard/summary', {
-      ...dashboardRequestConfig,
       params: filters,
       signal,
     });
@@ -190,7 +189,6 @@ export const fetchDashboardCertificates = async (
   signal: AbortSignal
 ): Promise<DashboardCertificatePage> => {
   const { data } = await axiosMdu.get<DashboardCertificatePage>('dashboard/certificates', {
-    ...dashboardRequestConfig,
     params,
     signal,
   });
@@ -202,7 +200,6 @@ export const fetchDashboardBusiestLocations = async (
   signal: AbortSignal
 ): Promise<DashboardBusiestLocationPage> => {
   const { data } = await axiosMdu.get<DashboardBusiestLocationPage>('dashboard/busiest-locations', {
-    ...dashboardRequestConfig,
     params,
     signal,
   });

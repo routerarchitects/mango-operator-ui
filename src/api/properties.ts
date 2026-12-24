@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { axiosMdu, axiosProv, dashboardRequestConfig } from './client';
-import { retryScopeRequest } from './errors';
+import { axiosMdu, axiosProv } from './client';
+import { isAuthorizationError, retryScopeRequest } from './errors';
 import { getModularConfigurationsBatch, type ModularConfigurationApiResponse } from './modularConfigurations';
 
 export type PropertyScopeType = 'property' | 'venue';
@@ -351,18 +351,18 @@ export const useOwprovRawTree = (enabled = true) =>
       return data;
     },
     staleTime: 60_000,
-    retry: 1,
+    retry: retryScopeRequest,
     enabled,
   });
 
-export const usePropertyTree = (dashboard?: { principalKey: string; revision: number; enabled: boolean }) =>
+export const usePropertyTree = (dashboard?: { principalKey: string; revision: number; enabled: boolean }, enabled = true) =>
   useQuery({
     queryKey: dashboard
       ? ['dashboard-property-tree', dashboard.principalKey, dashboard.revision]
       : ['property-tree'],
-    queryFn: async (context) => {
+    queryFn: async ({ signal }) => {
       const { data } = await axiosMdu.get<{ nodes: PropertyTreeNode[] }>(
-        'properties/tree', dashboard ? { ...dashboardRequestConfig, signal: context.signal } : undefined
+        'properties/tree', { signal },
       );
       // The MDU tree contract is structural. Older MDU/OWPROV payloads can
       // still contain Device arrays; normalize to the documented contract so
@@ -372,8 +372,8 @@ export const usePropertyTree = (dashboard?: { principalKey: string; revision: nu
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
-    retry: dashboard ? retryScopeRequest : 1,
-    enabled: dashboard?.enabled ?? true,
+    retry: retryScopeRequest,
+    enabled: dashboard ? dashboard.enabled : (query) => enabled && !isAuthorizationError(query.state.error),
   });
 
 export const usePropertyPortfolio = (enabled = true) =>
@@ -386,8 +386,8 @@ export const usePropertyPortfolio = (enabled = true) =>
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 30_000),
     refetchIntervalInBackground: false,
-    retry: 1,
-    enabled,
+    retry: retryScopeRequest,
+    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
   });
 
 export const usePropertyMap = (enabled = true) =>
@@ -400,8 +400,8 @@ export const usePropertyMap = (enabled = true) =>
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 60_000),
     refetchIntervalInBackground: false,
-    retry: 1,
-    enabled,
+    retry: retryScopeRequest,
+    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
   });
 
 export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
@@ -412,7 +412,7 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
       const { data } = await axiosMdu.get<ScopeOverview>(`${collection}/${encodeURIComponent(id!)}/overview`);
       return data;
     },
-    enabled: Boolean(type && id),
+    enabled: (query) => Boolean(type && id) && !isAuthorizationError(query.state.error),
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 15_000),
     refetchIntervalInBackground: false,
@@ -434,8 +434,7 @@ export const useScopedDevices = (
       );
       return requireCompleteScopedDevicesResponse(data);
     },
-    enabled: Boolean(type && id) && options.enabled !== false,
-    placeholderData: (previous) => previous,
+    enabled: (query) => Boolean(type && id) && options.enabled !== false && !isAuthorizationError(query.state.error),
     staleTime: 30_000,
     refetchInterval: options.refetchInterval ?? false,
     refetchIntervalInBackground: false,
@@ -446,15 +445,16 @@ export const useScopedDevices = (
 export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>
   useQuery({
     queryKey: ['scope-details', type, id],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const resource = type === 'property' ? 'entity' : 'venue';
       const { data } = await axiosProv.get<ScopeDetails>(
-        `${resource}/${encodeURIComponent(id!)}?withExtendedInfo=true`
+        `${resource}/${encodeURIComponent(id!)}?withExtendedInfo=true`, { signal },
       );
       return data;
     },
     enabled: Boolean(type && id),
     staleTime: 30_000,
+    retry: retryScopeRequest,
   });
 
 export const useScopeContacts = (ids: string[]) =>
@@ -467,7 +467,7 @@ export const useScopeContacts = (ids: string[]) =>
       });
       return data.contacts || [];
     },
-    enabled: ids.length > 0,
+    enabled: (query) => ids.length > 0 && !isAuthorizationError(query.state.error),
     staleTime: 60_000,
   });
 
@@ -481,7 +481,7 @@ export const useScopeLocations = (ids: string[]) =>
       });
       return data.locations || [];
     },
-    enabled: ids.length > 0,
+    enabled: (query) => ids.length > 0 && !isAuthorizationError(query.state.error),
     staleTime: 60_000,
   });
 
@@ -494,7 +494,7 @@ export const useAvailableVenueLocations = (venueId?: string) =>
       });
       return data.locations || [];
     },
-    enabled: Boolean(venueId),
+    enabled: (query) => Boolean(venueId) && !isAuthorizationError(query.state.error),
     staleTime: 60_000,
   });
 
@@ -637,7 +637,7 @@ export const useScopedConfigurations = (scopeIds: string[]) =>
       );
       return { configurations, retrievedCount: authorizedConfigurations.length, complete };
     },
-    enabled: scopeIds.length > 0,
+    enabled: (query) => scopeIds.length > 0 && !isAuthorizationError(query.state.error),
     staleTime: 30_000,
   });
 
