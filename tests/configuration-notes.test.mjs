@@ -422,7 +422,6 @@ test('Concurrency protection for deviceRules across configuration subtabs (Issue
   );
 
   const mainConfigContent = fs.readFileSync(path.join(tabsDir, 'MainConfigSubTab.tsx'), 'utf-8');
-  const deviceSpecificContent = fs.readFileSync(path.join(tabsDir, 'DeviceSpecificConfigSubTab.tsx'), 'utf-8');
 
   // 1. MainConfigSubTab dirty-checks rules and only attaches deviceRules when modified
   assert.ok(
@@ -436,20 +435,6 @@ test('Concurrency protection for deviceRules across configuration subtabs (Issue
   assert.ok(
     mainConfigContent.includes('...(authoritativeRules || {})'),
     'MainConfigSubTab must merge over authoritative rules to preserve unknown properties'
-  );
-
-  // 2. DeviceSpecificConfigSubTab dirty-checks rules on save and only attaches deviceRules when modified
-  assert.ok(
-    deviceSpecificContent.includes('const isRulesDirty ='),
-    'DeviceSpecificConfigSubTab must check if rules are dirty'
-  );
-  assert.ok(
-    deviceSpecificContent.includes('if (isRulesDirty) {'),
-    'DeviceSpecificConfigSubTab must conditionally attach deviceRules'
-  );
-  assert.ok(
-    deviceSpecificContent.includes('...(authoritativeRules || {})'),
-    'DeviceSpecificConfigSubTab must merge over authoritative rules to preserve unknown properties'
   );
 });
 

@@ -25,6 +25,7 @@ export interface ModularConfigurationPayload {
   venue?: string;
   subscriber?: string;
   subscriberOnly?: boolean;
+  managementPolicy?: string;
   variables?: string[];
   configuration: ModularConfigElementPayload[];
 }
@@ -41,6 +42,7 @@ export interface ModularConfigurationApiResponse {
   venue?: string;
   subscriber?: string;
   subscriberOnly?: boolean;
+  managementPolicy?: string;
   created?: number;
   modified?: number;
   inUse?: string[];
@@ -106,6 +108,28 @@ export const getModularConfigurationById = async (
     `configuration/${encodeURIComponent(id)}?withExtendedInfo=true`
   );
   return response.data;
+};
+
+export const isExclusiveDeviceConfiguration = async (
+  config: ModularConfigurationApiResponse,
+  inventoryId: string | undefined,
+): Promise<boolean> => {
+  if (!inventoryId || config.inUse?.length !== 1 || config.inUse[0] !== `inv:${inventoryId}`) {
+    return false;
+  }
+
+  // OWPROV also tracks inherited configurations in the entity and venue records.
+  const scopePaths = [
+    config.entity && `entity/${encodeURIComponent(config.entity)}`,
+    config.venue && `venue/${encodeURIComponent(config.venue)}`,
+  ].filter((path): path is string => Boolean(path));
+  const scopes = await Promise.all(scopePaths.map(async (path) => {
+    const { data } = await axiosProv.get<{ configurations?: string[] }>(path);
+    return data;
+  }));
+  return scopes.every(({ configurations }) =>
+    Array.isArray(configurations) && !configurations.includes(config.id),
+  );
 };
 
 /**

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Box,
   Button,
@@ -10,12 +10,13 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { useUpdateDeviceTag } from '@/api/devices';
+import { getDeviceInventoryTag, useUpdateDeviceTag } from '@/api/devices';
+import { getResourceErrorMessage, isTransientApiError } from '@/api/errors';
 import { protectedEnabled, protectedRetry } from '@/api/protectedQueryPolicy';
 import {
   getModularConfigurationById,
-  createModularConfiguration,
-  type ModularConfigElementPayload,
+  isExclusiveDeviceConfiguration,
+  updateModularConfiguration,
   type ModularConfigurationPayload,
 } from '@/api/modularConfigurations';
 import { toaster } from '@/components/ui/toaster';
@@ -23,13 +24,19 @@ import { ConfigurationSectionsCard } from '@/pages/Configuration/components/Conf
 import type { ConfigurationSectionsState } from '@/pages/Configuration/components/ConfigurationSectionsCard/types';
 import { compileStateToModularConfigurationElements } from '@/pages/Configuration/components/ConfigurationSectionsCard/utils';
 import type { PlatformType } from '@/pages/Configuration/types/configuration';
-import type { UnifiedFleetDevice } from '@/types/device';
+import { normalizePlatformDeviceType, type InventoryTagApiResponse, type UnifiedFleetDevice } from '@/types/device';
 import { RrmEditorField } from '../../../common/RrmEditorField';
 import { normalizeRrmForSubmission } from '../../../common/rrmHelper';
 
 export interface DeviceSpecificConfigSubTabProps {
   device: UnifiedFleetDevice;
 }
+
+type RulesDraft = {
+  rrm?: string;
+  firmwareUpgrade?: 'inherit' | 'yes' | 'no';
+  firmwareRCOnly?: boolean;
+};
 
 export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProps> = ({ device }) => {
   // Determine platform type (olg, switch, ap)
@@ -42,50 +49,8 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
     return 'ap';
   }, [device]);
 
-  // Initial values for Base Information fields matching OWPROV
-  const initialRrm = useMemo<string>(() => {
-    const raw =
-      device.provTag?.deviceRules?.rrm ||
-      (device as any).deviceRules?.rrm ||
-      (device as any).rrm ||
-      'inherit';
-    return typeof raw === 'object' && raw !== null ? JSON.stringify(raw) : String(raw);
-  }, [device]);
-
-  const initialFirmwareUpgrade = useMemo<'inherit' | 'yes' | 'no'>(() => {
-    const val = (
-      device.provTag?.deviceRules?.firmwareUpgrade ||
-      (device as any).deviceRules?.firmwareUpgrade ||
-      (device as any).firmwareUpgrade ||
-      'no'
-    ).toLowerCase();
-    if (val === 'yes' || val === 'on') return 'yes';
-    if (val === 'inherit') return 'inherit';
-    return 'no';
-  }, [device]);
-
-  const initialFirmwareRCOnly = useMemo<boolean>(() => {
-    const val =
-      device.provTag?.deviceRules?.rcOnly ||
-      (device as any).deviceRules?.rcOnly ||
-      (device as any).firmwareRCOnly ||
-      (device as any).rcOnly;
-    return val === true || val === 'yes' || val === 'true';
-  }, [device]);
-
-  const [rrm, setRrm] = useState<string>(initialRrm);
-  const [firmwareUpgrade, setFirmwareUpgrade] = useState<'inherit' | 'yes' | 'no'>(initialFirmwareUpgrade);
-  const [firmwareRCOnly, setFirmwareRCOnly] = useState<boolean>(initialFirmwareRCOnly);
-
-  // Sync state if device prop changes
-  useEffect(() => {
-    setRrm(initialRrm);
-    setFirmwareUpgrade(initialFirmwareUpgrade);
-    setFirmwareRCOnly(initialFirmwareRCOnly);
-  }, [initialRrm, initialFirmwareUpgrade, initialFirmwareRCOnly]);
-
-  const hasExistingConfig = Boolean(device.configId || device.provTag?.deviceConfiguration);
-  const activeConfigId = device.configId || device.provTag?.deviceConfiguration || '';
+  const activeConfigId = device.provTag?.deviceConfiguration ?? device.configId ?? '';
+  const hasExistingConfig = Boolean(activeConfigId);
 
   // Query modular configuration if device has an existing configuration ID
   const {
@@ -101,87 +66,48 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
     retry: protectedRetry(),
   });
 
-  useEffect(() => {
-    if (configData?.deviceRules) {
-      if (configData.deviceRules.rrm) {
-        const raw = configData.deviceRules.rrm;
-        setRrm(typeof raw === 'object' && raw !== null ? JSON.stringify(raw) : String(raw));
-      }
-      if (configData.deviceRules.firmwareUpgrade) {
-        const val = configData.deviceRules.firmwareUpgrade.toLowerCase();
-        setFirmwareUpgrade(val === 'yes' || val === 'on' ? 'yes' : val === 'inherit' ? 'inherit' : 'no');
-      }
-      if (configData.deviceRules.rcOnly) {
-        const val = configData.deviceRules.rcOnly;
-        setFirmwareRCOnly(val === 'yes' || val === 'true');
-      }
-    }
-  }, [configData]);
+  const storedRules = device.provTag?.deviceRules;
+  const configRules = configData?.deviceRules;
+  const rawRrm = configRules?.rrm || storedRules?.rrm || 'inherit';
+  const initialRrm = typeof rawRrm === 'object' ? JSON.stringify(rawRrm) : rawRrm;
+  const storedFirmwareUpgrade = (configRules?.firmwareUpgrade || storedRules?.firmwareUpgrade || 'no').toLowerCase();
+  const initialFirmwareUpgrade =
+    storedFirmwareUpgrade === 'on' || storedFirmwareUpgrade === 'yes' ? 'yes'
+      : storedFirmwareUpgrade === 'inherit' ? 'inherit' : 'no';
+  const storedRCOnly = configRules?.rcOnly || storedRules?.rcOnly;
+  const initialFirmwareRCOnly = storedRCOnly === 'yes' || storedRCOnly === 'true';
 
-  const [latestSectionsState, setLatestSectionsState] = useState<ConfigurationSectionsState | null>(null);
+  const [rulesDraft, setRulesDraft] = useState<{ configKey: string; rules: RulesDraft }>();
+  const configKey = JSON.stringify([device.serialNumber, activeConfigId, configData?.modified]);
+  const editedRules = rulesDraft?.configKey === configKey ? rulesDraft.rules : undefined;
+  const rrm = editedRules?.rrm ?? initialRrm;
+  const firmwareUpgrade = editedRules?.firmwareUpgrade ?? initialFirmwareUpgrade;
+  const firmwareRCOnly = editedRules?.firmwareRCOnly ?? initialFirmwareRCOnly;
+
+  const changeRules = (changes: RulesDraft) => {
+    setRulesDraft((draft) => ({
+      configKey,
+      rules: { ...(draft?.configKey === configKey ? draft.rules : undefined), ...changes },
+    }));
+  };
+
+  const [sectionsDraft, setSectionsDraft] = useState<{
+    configKey: string;
+    sections: ConfigurationSectionsState;
+  }>();
+  const latestSectionsState = sectionsDraft?.configKey === configKey ? sectionsDraft.sections : undefined;
   const [isSaving, setIsSaving] = useState(false);
+  const waitingForConfiguration = hasExistingConfig && isConfigLoading;
   const queryClient = useQueryClient();
-
-  // Initial config sections derived from configData or device.configuration
-  const initialJson = useMemo(() => {
-    if (
-      configData?.configuration &&
-      Array.isArray(configData.configuration) &&
-      configData.configuration.length > 0
-    ) {
-      try {
-        return JSON.stringify(configData.configuration, null, 2);
-      } catch {
-        // fallback
-      }
-    }
-    if (
-      device.configuration &&
-      typeof device.configuration === 'object' &&
-      Object.keys(device.configuration).length > 0
-    ) {
-      try {
-        return JSON.stringify(device.configuration, null, 2);
-      } catch {
-        // fallback
-      }
-    }
-    return '{}';
-  }, [configData, device]);
-
-  const [currentJson, setCurrentJson] = useState(initialJson);
   const updateMutation = useUpdateDeviceTag();
 
-  // Keep currentJson in sync if configData or device.configuration updates
-  useEffect(() => {
-    if (
-      configData?.configuration &&
-      Array.isArray(configData.configuration) &&
-      configData.configuration.length > 0
-    ) {
-      try {
-        setCurrentJson(JSON.stringify(configData.configuration, null, 2));
-      } catch {
-        // ignore
-      }
-    } else if (
-      device.configuration &&
-      typeof device.configuration === 'object' &&
-      Object.keys(device.configuration).length > 0
-    ) {
-      try {
-        setCurrentJson(JSON.stringify(device.configuration, null, 2));
-      } catch {
-        // ignore
-      }
-    } else if (!device.configId) {
-      setCurrentJson('{}');
-    }
-  }, [configData, device.configuration, device.configId]);
+  const initialJson = useMemo(
+    () => JSON.stringify(configData?.configuration ?? device.configuration ?? {}),
+    [configData?.configuration, device.configuration],
+  );
 
-  const handleStateChange = (state: ConfigurationSectionsState, compiled: string) => {
-    setLatestSectionsState(state);
-    setCurrentJson(compiled);
+  const handleStateChange = (sections: ConfigurationSectionsState) => {
+    setSectionsDraft({ configKey, sections });
   };
 
   const handleDeleteConfig = async () => {
@@ -190,11 +116,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
     }
     try {
       setIsSaving(true);
-      const configId = device.configId || device.provTag?.deviceConfiguration;
 
-      // Interim Copy-On-Write requirement:
-      // Reset Configuration detaches the selected device without deleting the underlying modular configuration,
-      // preserving the profile for any other devices referencing it.
       const authoritativeDevClass = device.provTag?.devClass || 'any';
 
       // Match OWPROV UI behavior: detach only the modular configuration. Device rules and
@@ -205,13 +127,13 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
           name: device.name || device.serialNumber,
           devClass: authoritativeDevClass,
           deviceConfiguration: '',
-        } as any,
+        },
       });
 
-      setCurrentJson('{}');
-      setLatestSectionsState(null);
-      if (configId) {
-        queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', configId] });
+      setSectionsDraft(undefined);
+      setRulesDraft(undefined);
+      if (activeConfigId) {
+        queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', activeConfigId] });
       }
       queryClient.invalidateQueries({ queryKey: ['single-device-overview', device.serialNumber] });
       queryClient.invalidateQueries({ queryKey: ['device-computed-config', device.serialNumber] });
@@ -233,130 +155,126 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
     }
   };
 
+  const refreshAfterUnconfirmedSave = async (configId: string) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', configId] }),
+      queryClient.invalidateQueries({ queryKey: ['single-device-overview', device.serialNumber] }),
+      queryClient.invalidateQueries({ queryKey: ['single-device-detail', device.serialNumber] }),
+      queryClient.invalidateQueries({ queryKey: ['device-computed-config', device.serialNumber] }),
+    ]);
+  };
+
   const handleSave = async () => {
     try {
       setIsSaving(true);
-      if (!device.provTag) {
-        throw new Error('Device inventory metadata is unavailable from OWPROV. Saving is blocked to prevent data loss.');
-      }
-      const originalConfigId = device.configId || device.provTag?.deviceConfiguration;
-
-      // Guard against saving when existing configuration is loading, failed, or missing (P1 #2)
-      if (hasExistingConfig) {
-        if (isConfigLoading) {
-          throw new Error('Existing configuration is still loading. Please wait before saving.');
-        }
-        if (isConfigError) {
-          throw new Error('Failed to load existing configuration. Saving is blocked to prevent data loss.');
-        }
-        if (!configData && !latestSectionsState) {
-          throw new Error('Existing configuration blocks are unavailable. Cannot proceed with save.');
-        }
+      const tag = await getDeviceInventoryTag(device.serialNumber);
+      if ((tag.deviceConfiguration ?? '') !== activeConfigId) {
+        void queryClient.invalidateQueries({ queryKey: ['single-device-overview', device.serialNumber] });
+        throw new Error('The attached configuration changed. Review the current configuration and save again.');
       }
 
-      const resolvedType =
-        device.provTag?.deviceType ||
-        (device.deviceType && !['ap', 'switch', 'olg'].includes(device.deviceType) ? device.deviceType : device.model) ||
-        '';
-      const resolvedGroup =
-        device.provTag?.deviceGroup ||
-        (['ap', 'switch', 'olg'].includes(device.deviceGroup) ? device.deviceGroup : 'ap');
-
-      // 1. Determine modular blocks to save:
-      // If user modified sections, compile latestSectionsState.
-      // Otherwise preserve existing blocks from configData.
-      const normalizedRrm = normalizeRrmForSubmission(rrm);
-      let blocksToSave: ModularConfigElementPayload[] = [];
-      if (latestSectionsState) {
-        blocksToSave = compileStateToModularConfigurationElements(latestSectionsState);
-      } else if (configData?.configuration && Array.isArray(configData.configuration)) {
-        blocksToSave = configData.configuration;
-      } else if (hasExistingConfig && !latestSectionsState) {
-        throw new Error('Original configuration blocks could not be verified. Aborting save to prevent overwriting with empty configuration.');
+      const existing = activeConfigId ? await getModularConfigurationById(activeConfigId) : undefined;
+      if (existing && (!configData || existing.modified !== configData.modified)) {
+        void refetchConfig();
+        throw new Error('The configuration changed. Review the current configuration and save again.');
+      }
+      if (existing && !Array.isArray(existing.configuration)) {
+        throw new Error('Existing configuration blocks are unavailable.');
       }
 
-      // Interim Copy-On-Write (COW) approach (Issue #1 & F6):
-      // Do not update an existing modular configuration in place, which could unintentionally
-      // modify shared configurations referenced by other devices.
-      // Instead, create a new device-specific configuration preserving metadata, variables, and rules,
-      // and associate it with the selected device only after successful creation.
-      // Preserves existing modular deviceRules (Finding F6) to prevent wiping unknown/vendor-specific rules.
-      const existingConfigRules =
-        configData?.deviceRules && typeof configData.deviceRules === 'object'
-          ? (configData.deviceRules as Record<string, unknown>)
-          : {};
+      const deviceGroup = normalizePlatformDeviceType(tag.platform, tag.deviceGroup, platform);
+      const configuration = latestSectionsState
+        ? compileStateToModularConfigurationElements(latestSectionsState)
+        : existing?.configuration ?? [];
+      const ruleChanges: NonNullable<InventoryTagApiResponse['deviceRules']> = {};
+      if (rrm !== initialRrm) ruleChanges.rrm = normalizeRrmForSubmission(rrm);
+      if (firmwareUpgrade !== initialFirmwareUpgrade) ruleChanges.firmwareUpgrade = firmwareUpgrade;
+      if (firmwareRCOnly !== initialFirmwareRCOnly) ruleChanges.rcOnly = firmwareRCOnly ? 'yes' : 'no';
 
-      const newConfigPayload: ModularConfigurationPayload = {
-        name: `device:${device.serialNumber}`,
-        description: configData?.description || 'Device-specific configuration',
-        deviceGroup: resolvedGroup,
-        deviceTypes: resolvedType ? [resolvedType] : (configData?.deviceTypes || []),
-        deviceRules: {
-          ...existingConfigRules,
-          rrm: normalizedRrm,
-          firmwareUpgrade,
-          rcOnly: firmwareRCOnly ? 'yes' : 'no',
-        },
-        variables: configData?.variables || [],
-        entity: configData?.entity || (device.provTag?.entity || device.entityId || ''),
-        venue: configData?.venue || (device.provTag?.venue || device.venueId || ''),
-        subscriber: configData?.subscriber || (device.provTag?.subscriber || device.subscriberId || ''),
-        subscriberOnly: configData?.subscriberOnly ?? false,
-        configuration: blocksToSave,
+      const inventoryUpdate = {
+        name: tag.name || device.serialNumber,
+        devClass: tag.devClass || 'any',
+        ...(Object.keys(ruleChanges).length > 0 && { deviceRules: { ...tag.deviceRules, ...ruleChanges } }),
       };
+      let savedConfigId: string;
+      if (existing && await isExclusiveDeviceConfiguration(existing, tag.id)) {
+        try {
+          await updateModularConfiguration(existing.id, {
+            deviceGroup,
+            configuration,
+            ...(inventoryUpdate.deviceRules && { deviceRules: { ...existing.deviceRules, ...ruleChanges } }),
+          });
+        } catch (err: unknown) {
+          if (isTransientApiError(err)) {
+            // A lost response can leave the configuration committed in OWPROV.
+            void queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', existing.id] });
+            void queryClient.invalidateQueries({ queryKey: ['device-computed-config', device.serialNumber] });
+          }
+          throw err;
+        }
 
-      const createRes = await createModularConfiguration(newConfigPayload);
-      if (!createRes?.id) {
-        throw new Error('Failed to create device-specific configuration: No ID returned');
-      }
-      const newConfigId = createRes.id;
-
-      // Associate the new configuration with the selected device only after successful creation.
-      // The previously referenced configuration is left completely untouched.
-      const authoritativeDevClass = device.provTag?.devClass || 'any';
-
-      // Field-scoped update (Issue #4) & Concurrency protection for deviceRules (Issue F3):
-      // Associate the new configuration with the selected device.
-      // Only attach deviceRules if the operator explicitly modified rrm, rcOnly, or firmwareUpgrade in this subtab.
-      // If untouched, omit deviceRules so changes made in MainConfigSubTab are not clobbered.
-      // When modified, merge against authoritative rules to preserve any unmanaged/unknown properties.
-      const authoritativeRules = device.provTag?.deviceRules;
-      const isRulesDirty =
-        rrm !== initialRrm ||
-        firmwareUpgrade !== initialFirmwareUpgrade ||
-        firmwareRCOnly !== initialFirmwareRCOnly;
-
-      const devicePayload: Record<string, unknown> = {
-        name: device.name || device.serialNumber,
-        devClass: authoritativeDevClass,
-        deviceConfiguration: newConfigId,
-      };
-
-      if (isRulesDirty) {
-        devicePayload.deviceRules = {
-          ...(authoritativeRules || {}),
-          rrm: normalizedRrm,
-          firmwareUpgrade,
-          rcOnly: firmwareRCOnly ? 'yes' : 'no',
+        savedConfigId = existing.id;
+        if (inventoryUpdate.deviceRules) {
+          try {
+            await updateMutation.mutateAsync({ serialNumber: device.serialNumber, payload: inventoryUpdate });
+          } catch (err: unknown) {
+            setSectionsDraft(undefined);
+            setRulesDraft(undefined);
+            const reason = getResourceErrorMessage(err, 'OWPROV did not confirm the inventory update');
+            toaster.create({
+              title: 'Configuration Partially Saved',
+              description: `The device-specific configuration was saved. The inventory rules update could not be confirmed (${reason}). Review the current rules in the Main tab and reapply any changes that are still needed.`,
+              type: 'warning',
+            });
+            await refreshAfterUnconfirmedSave(existing.id);
+            return;
+          }
+        }
+      } else {
+        const newConfiguration: ModularConfigurationPayload = {
+          name: `device:${device.serialNumber}`,
+          description: existing?.description || 'Device-specific configuration',
+          deviceGroup,
+          configuration,
+          deviceTypes: tag.deviceType ? [tag.deviceType] : existing?.deviceTypes ?? ['*'],
+          deviceRules: {
+            ...existing?.deviceRules,
+            rrm: normalizeRrmForSubmission(rrm),
+            firmwareUpgrade,
+            rcOnly: firmwareRCOnly ? 'yes' : 'no',
+          },
+          variables: existing?.variables,
+          managementPolicy: existing?.managementPolicy,
+          entity: tag.entity,
+          venue: tag.venue,
+          subscriber: tag.subscriber,
+          subscriberOnly: Boolean(tag.subscriber && existing?.subscriber === tag.subscriber && existing.subscriberOnly),
         };
+
+        // Inline creation attaches the config in the same OWPROV transaction.
+        const savedTag = await updateMutation.mutateAsync({
+          serialNumber: device.serialNumber,
+          payload: {
+            ...inventoryUpdate,
+            platform: tag.platform || (deviceGroup === 'ap' ? undefined : deviceGroup),
+            createObjects: { objects: [{ configuration: newConfiguration }] },
+          },
+        });
+        if (!savedTag.deviceConfiguration) {
+          throw new Error('OWPROV did not return the attached configuration ID.');
+        }
+        savedConfigId = savedTag.deviceConfiguration;
       }
 
-      // Update device inventory with the new configuration ID.
-      // Do not attempt compensation rollback (deleting newConfigId) if the update throws:
-      // if the backend already committed the inventory tag before a network/timeout failure,
-      // deleting the configuration would leave a dangling pointer in OWPROV.
-      await updateMutation.mutateAsync({
-        serialNumber: device.serialNumber,
-        payload: devicePayload as any,
-      });
-
-      if (originalConfigId) {
-        queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', originalConfigId] });
-      }
-      queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', newConfigId] });
-      queryClient.invalidateQueries({ queryKey: ['single-device-overview', device.serialNumber] });
-      queryClient.invalidateQueries({ queryKey: ['device-computed-config', device.serialNumber] });
-      queryClient.invalidateQueries({ queryKey: ['paginated-fleet-devices'] });
+      setSectionsDraft(undefined);
+      setRulesDraft(undefined);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', savedConfigId] }),
+        queryClient.invalidateQueries({ queryKey: ['device-computed-config', device.serialNumber] }),
+        ...(activeConfigId && activeConfigId !== savedConfigId
+          ? [queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', activeConfigId] })]
+          : []),
+      ]);
 
       toaster.create({
         title: 'Device Configuration Saved',
@@ -366,7 +284,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
     } catch (err: unknown) {
       toaster.create({
         title: 'Save Failed',
-        description: err instanceof Error ? err.message : 'Could not save device configuration',
+        description: getResourceErrorMessage(err, 'Could not save device configuration'),
         type: 'error',
       });
     } finally {
@@ -399,6 +317,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
               _hover={{ bg: '#b91c1c' }}
               _active={{ bg: '#991b1b' }}
               onClick={handleDeleteConfig}
+              disabled={!hasExistingConfig || isSaving || updateMutation.isPending}
               title="Detach Device-Specific Configuration"
               aria-label="Detach Device-Specific Configuration"
             >
@@ -411,7 +330,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
             <Box minW="150px">
               <RrmEditorField
                 value={rrm}
-                onChange={setRrm}
+                onChange={(value) => changeRules({ rrm: value })}
                 required
                 disabled={isSaving}
               />
@@ -425,7 +344,8 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
               <Box position="relative" width="120px">
                 <select
                   value={firmwareUpgrade}
-                  onChange={(e) => setFirmwareUpgrade(e.target.value as 'inherit' | 'yes' | 'no')}
+                  disabled={isSaving}
+                  onChange={(e) => changeRules({ firmwareUpgrade: e.target.value as RulesDraft['firmwareUpgrade'] })}
                   style={{
                     width: '100%',
                     height: '34px',
@@ -470,7 +390,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
                 position="relative"
                 cursor="pointer"
                 transition="all 0.2s ease"
-                onClick={() => setFirmwareRCOnly(!firmwareRCOnly)}
+                onClick={() => { if (!isSaving) changeRules({ firmwareRCOnly: !firmwareRCOnly }); }}
                 title={firmwareRCOnly ? 'Enabled' : 'Disabled'}
               >
                 <Box
@@ -543,7 +463,9 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
           </Flex>
         ) : (
           <ConfigurationSectionsCard
-            initialJson={currentJson}
+            key={configKey}
+            initialJson={initialJson}
+            disabled={isSaving}
             onStateChange={handleStateChange}
             platform={platform}
           />
@@ -561,18 +483,18 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
               !device.provTag ||
               isSaving ||
               updateMutation.isPending ||
-              (hasExistingConfig && isConfigLoading) ||
+              waitingForConfiguration ||
               (hasExistingConfig && isConfigError)
             }
             gap={1.5}
             px={5}
           >
-            {isSaving || updateMutation.isPending || (hasExistingConfig && isConfigLoading) ? (
+            {isSaving || updateMutation.isPending || waitingForConfiguration ? (
               <Spinner size="xs" />
             ) : (
               <Icon name="check" size={14} />
             )}
-            {hasExistingConfig && isConfigLoading ? 'Loading Configuration...' : 'Save Configuration'}
+            {waitingForConfiguration ? 'Loading Configuration...' : 'Save Configuration'}
           </Button>
         </Flex>
       </VStack>

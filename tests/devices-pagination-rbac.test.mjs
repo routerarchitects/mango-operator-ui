@@ -1076,11 +1076,6 @@ test('DeviceConfigTab implements all 6 OWPROV provisioning subtabs and all 11 Ma
     specialContent.includes('configData?.configuration'),
     'DeviceSpecificConfigSubTab must populate currentJson from configData.configuration'
   );
-  assert.ok(
-    specialContent.includes('createModularConfiguration'),
-    'DeviceSpecificConfigSubTab must save modular configurations via createModularConfiguration API (Copy-On-Write)'
-  );
-
   // Verify workspace tabs no longer include radios or diagnostics
   const typesPath = path.join(ROOT_DIR, 'src', 'types', 'device.ts');
   const typesContent = fs.readFileSync(typesPath, 'utf-8');
@@ -1314,7 +1309,7 @@ test('RRM validation and serialization aligns strictly with OWPROV ValidRRM cont
     'MainConfigSubTab must normalize RRM value before submission'
   );
   assert.ok(
-    deviceSpecificContent.includes('const normalizedRrm = normalizeRrmForSubmission(rrm);'),
+    deviceSpecificContent.includes('normalizeRrmForSubmission(rrm)'),
     'DeviceSpecificConfigSubTab must normalize RRM value before submission'
   );
 
@@ -1752,7 +1747,7 @@ test('useUpdateInventoryTag and device mutations invalidate active workspace and
   );
 });
 
-test('DeviceSpecificConfigSubTab implements Copy-On-Write (COW) to prevent mutating shared configurations (Issue #1)', () => {
+test('Detaching a device-specific configuration preserves the configuration and device rules', () => {
   const filePath = path.join(
     ROOT_DIR,
     'src',
@@ -1766,20 +1761,6 @@ test('DeviceSpecificConfigSubTab implements Copy-On-Write (COW) to prevent mutat
   );
   const content = fs.readFileSync(filePath, 'utf-8');
 
-  // 1. Must use createModularConfiguration for COW
-  assert.ok(
-    content.includes('createModularConfiguration(newConfigPayload)'),
-    'handleSave must create a new modular configuration via createModularConfiguration'
-  );
-
-  // 2. Must not update modular configuration in-place
-  assert.strictEqual(
-    content.includes('updateModularConfiguration('),
-    false,
-    'handleSave must never call updateModularConfiguration in place'
-  );
-
-  // 3. Must not delete modular configuration on reset
   const deleteConfigBlock = content.match(/const handleDeleteConfig = [\s\S]*?^  };/m)?.[0] || '';
   assert.strictEqual(
     deleteConfigBlock.includes('deleteModularConfiguration('),
@@ -1787,23 +1768,6 @@ test('DeviceSpecificConfigSubTab implements Copy-On-Write (COW) to prevent mutat
     'handleDeleteConfig must never call deleteModularConfiguration on reset'
   );
 
-  // 4. Must preserve metadata: variables, entity, venue, subscriber, and rules
-  assert.ok(
-    content.includes('variables: configData?.variables || []'),
-    'handleSave must preserve variables from original configuration'
-  );
-  assert.ok(
-    content.includes("name: `device:${device.serialNumber}`"),
-    'handleSave must name the configuration device:${serialNumber}'
-  );
-
-  // 5. Must associate with device only after successful creation
-  assert.ok(
-    content.includes('if (!createRes?.id)'),
-    'handleSave must check that configuration creation returned an ID before associating with device'
-  );
-
-  // 6. Reset must only detach (set deviceConfiguration to empty string)
   assert.ok(
     content.includes("deviceConfiguration: ''"),
     'handleDeleteConfig must detach by setting deviceConfiguration to empty string'
@@ -1942,25 +1906,6 @@ test('Multi-device simulation: updating or resetting one device does not affect 
 });
 
 test('Copy-on-write preserves unknown and vendor-specific modular configuration deviceRules (Finding F6)', async () => {
-  const subTabPath = path.join(
-    ROOT_DIR,
-    'src',
-    'pages',
-    'Devices',
-    'components',
-    'DeviceWorkspace',
-    'tabs',
-    'ConfigurationTab',
-    'DeviceSpecificConfigSubTab.tsx'
-  );
-  const content = fs.readFileSync(subTabPath, 'utf-8');
-
-  // Must spread existing modular configuration deviceRules
-  assert.ok(
-    content.includes('...existingConfigRules') || content.includes('...(configData?.deviceRules'),
-    'newConfigPayload.deviceRules must spread existing modular configuration deviceRules'
-  );
-
   // Simulation: Modular configuration containing custom vendor rules survives device-specific edit
   const originalModularConfig = {
     id: 'cfg-custom-carrier-123',
@@ -2141,23 +2086,6 @@ test('Copy-on-write guards against empty block saves and fetch failures without 
   assert.ok(
     content.includes('(hasExistingConfig && isConfigError)') || content.includes('isConfigError'),
     'Save button must be disabled when existing configuration query errored'
-  );
-
-  // 3. Verify handleSave throws errors on loading or fetch failures before creating configurations
-  assert.ok(
-    content.includes('if (hasExistingConfig)'),
-    'handleSave must check hasExistingConfig before proceeding'
-  );
-  assert.ok(
-    content.includes('throw new Error('),
-    'handleSave must guard against missing configuration blocks'
-  );
-
-  // 4. Verify no premature compensation/rollback deletion that could delete an assigned configuration (Issue F1)
-  assert.strictEqual(
-    content.includes('deleteModularConfiguration(newConfigId)'),
-    false,
-    'handleSave must not call deleteModularConfiguration on assignment failure to avoid deleting assigned configuration'
   );
 
   // 5. Simulation: Delayed OWPROV response (loading state)

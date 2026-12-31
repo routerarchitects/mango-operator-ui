@@ -49,6 +49,9 @@ export interface CreateInventoryDevicePayload {
   createObjects?: { objects: [{ configuration: ModularConfigurationPayload }] };
 }
 
+type UpdateInventoryDevicePayload = Partial<InventoryTagApiResponse> &
+  Pick<CreateInventoryDevicePayload, 'createObjects'>;
+
 const inventoryCreationQueryFamilies = [
   'fleet-devices', 'paginated-fleet-devices', 'devices-controller-dashboard',
   'scope-devices', 'scope-overview', 'property-portfolio', 'property-map',
@@ -751,11 +754,16 @@ export interface SingleDeviceDetailAggregate {
   statusUnavailable?: boolean;
 }
 
+export const getDeviceInventoryTag = async (serialNumber: string): Promise<InventoryTagApiResponse> => {
+  const { data } = await axiosProv.get<InventoryTagApiResponse>(`inventory/${normalizeSerial(serialNumber)}`);
+  return data;
+};
+
 export const getSingleDeviceDetail = async (serialNumber: string): Promise<SingleDeviceDetailAggregate> => {
   const clean = normalizeSerial(serialNumber);
 
   const [tagRes, gwRes, statusRes] = await Promise.allSettled([
-    axiosProv.get<InventoryTagApiResponse>(`inventory/${clean}`),
+    getDeviceInventoryTag(clean),
     axiosMdu.get<GatewayDeviceApiResponse>(`devices/${clean}`),
     axiosMdu.get<Record<string, unknown>>(`devices/${clean}/status`),
   ]);
@@ -772,7 +780,7 @@ export const getSingleDeviceDetail = async (serialNumber: string): Promise<Singl
     throw authError;
   }
 
-  const tag = tagRes.status === 'fulfilled' ? tagRes.value.data : undefined;
+  const tag = tagRes.status === 'fulfilled' ? tagRes.value : undefined;
   const gwDevice = gwRes.status === 'fulfilled' ? gwRes.value.data : undefined;
   const status = statusRes.status === 'fulfilled' ? statusRes.value.data : undefined;
 
@@ -1225,9 +1233,9 @@ export const usePushDirectDeviceConfig = () => {
 export const useUpdateInventoryTag = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (payload: { serialNumber: string; data: Partial<InventoryTagApiResponse> }) => {
+    mutationFn: async (payload: { serialNumber: string; data: UpdateInventoryDevicePayload }) => {
       const clean = normalizeSerial(payload.serialNumber);
-      const res = await axiosProv.put(`inventory/${clean}`, payload.data);
+      const res = await axiosProv.put<InventoryTagApiResponse>(`inventory/${clean}`, payload.data);
       return res.data;
     },
     onSuccess: (_, variables) => {
@@ -1481,8 +1489,8 @@ export const useUpdateDeviceTag = () => {
     ...mutation,
     mutateAsync: (args: {
       serialNumber: string;
-      payload?: Partial<InventoryTagApiResponse>;
-      data?: Partial<InventoryTagApiResponse>;
+      payload?: UpdateInventoryDevicePayload;
+      data?: UpdateInventoryDevicePayload;
     }) =>
       mutation.mutateAsync({
         serialNumber: args.serialNumber,

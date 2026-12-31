@@ -40,6 +40,7 @@ export interface InventoryTagExtendedInfo {
 }
 
 export interface InventoryTagApiResponse {
+  id?: string;
   serialNumber: string;
   name: string;
   description?: string;
